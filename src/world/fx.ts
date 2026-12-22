@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Aircraft } from '../sim/aircraft';
-import { GOA, MUMBAI, PATH, S_END, altAt, FT } from '../sim/layout';
+import { GOA, MUMBAI, PATH, ROUTE, ROUTES, S_END, altAt, FT } from '../sim/layout';
 import { clamp, ground, isWater, lerp } from '../sim/terrain';
 
 const MAX = 1400;
@@ -33,11 +33,13 @@ export class Effects {
     this.pts = new THREE.Points(g, m); this.pts.frustumCulled = false; this.pts.renderOrder = 8; scene.add(this.pts, this.flash);
     this.trails = [new Trail(scene), new Trail(scene)];
     // flight-path gates
-    for (let s = 4600; s < S_END - 17000; s += 3200) this.gateS.push(s); for (let s = S_END - 16500; s < S_END - 700; s += 1150) this.gateS.push(s);
+this.layout();
     const sh = new THREE.Shape(), hole = new THREE.Path(); const rr = (o: THREE.Path, w: number, h: number, r: number) => { o.moveTo(-w + r, -h); o.lineTo(w - r, -h); o.quadraticCurveTo(w, -h, w, -h + r); o.lineTo(w, h - r); o.quadraticCurveTo(w, h, w - r, h); o.lineTo(-w + r, h); o.quadraticCurveTo(-w, h, -w, h - r); o.lineTo(-w, -h + r); o.quadraticCurveTo(-w, -h, -w + r, -h); };
     rr(sh, 1, 0.62, 0.3); rr(hole, 0.965, 0.585, 0.27); sh.holes.push(hole); const gg = new THREE.ShapeGeometry(sh, 10);
     for (let i = 0; i < 7; i++) { const mt = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffb52e').multiplyScalar(1.7), transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false }); const q = new THREE.Mesh(gg, mt); q.renderOrder = 7; scene.add(q); this.gates.push(q); this.gateMat.push(mt); }
   }
+  /** Space the gates along whichever route is active. */
+  layout() { this.gateS = []; const run = ROUTE.gs || ROUTE === ROUTES.glide ? 6500 : 0; for (let s = ROUTE.pts[0].name === 'VABB' ? 4600 : 1100; s < S_END - run - 700; s += 1500) this.gateS.push(s); for (let s = S_END - run; run && s < S_END - 700; s += 1050) this.gateS.push(s); }
   resize(h: number) { (this.pts.material as THREE.ShaderMaterial).uniforms.uH.value = h / 2; }
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, c: [number, number, number], a: number, drag = 1, up = 0) { if (this.p.length >= MAX) this.p.shift(); this.p.push({ x, y, z, vx, vy, vz, life, age: 0, s0, s1, r: c[0], g: c[1], b: c[2], a, drag, up }); }
   private r = (k = 1) => (Math.random() * 2 - 1) * k;
@@ -66,8 +68,8 @@ export class Effects {
     const load = a.onGround || a.crashed ? 0 : clamp((a.nz - 1.12) * 2.4, 0, 1) + clamp((a.alpha - 0.09) * 9, 0, 0.5) + (a.flapPos > 2.5 ? 0.05 : 0);
     [-1, 1].forEach((k, i) => { const v = new THREE.Vector3(k * 14.7, 1.6, 5.4).applyQuaternion(a.quat).add(a.pos); this.trails[i].push(v, clamp(load, 0, 0.85), dt, cam); });
     // gates
-    let k = 0; const show = this.showGates && !a.crashed && !(a.onGround && s > 5000);
-    if (show) for (const gs of this.gateS) { if (gs < s - 40 || k >= this.gates.length) continue; const j = Math.min(PATH.length - 1, Math.round((gs / S_END) * (PATH.length - 1))); let b = j; while (b > 0 && PATH[b].s > gs) b--; while (b < PATH.length - 1 && PATH[b].s < gs) b++; const p = PATH[b], q = this.gates[k]; const fin = S_END - gs < 17000; const w = fin ? lerp(38, 95, clamp((S_END - gs) / 15000, 0, 1)) : 130; q.visible = true; q.position.set(p.x, altAt(gs) * FT + 2.9, p.z); q.scale.set(w, w, 1); q.rotation.set(0, Math.atan2(-p.tx, -p.tz), 0); const dist = gs - s; this.gateMat[k].opacity = clamp(1.05 - k * 0.15, 0.12, 1) * clamp(dist / 250, 0, 1); k++; }
+    let k = 0; const show = this.showGates && !a.crashed && !(a.onGround && a.touchdowns.length);
+    if (show) for (const gs of this.gateS) { if (gs < s - 40 || k >= this.gates.length) continue; const j = Math.min(PATH.length - 1, Math.round((gs / S_END) * (PATH.length - 1))); let b = j; while (b > 0 && PATH[b].s > gs) b--; while (b < PATH.length - 1 && PATH[b].s < gs) b++; const p = PATH[b], q = this.gates[k]; const fin = S_END - gs < 12000; const w = fin ? lerp(38, 95, clamp((S_END - gs) / 11000, 0, 1)) : 110; q.visible = true; q.position.set(p.x, altAt(gs) * FT + 2.9, p.z); q.scale.set(w, w, 1); q.rotation.set(0, Math.atan2(-p.tx, -p.tz), 0); const dist = gs - s; this.gateMat[k].opacity = clamp(1.05 - k * 0.15, 0.12, 1) * clamp(dist / 250, 0, 1); k++; }
     for (; k < this.gates.length; k++) this.gates[k].visible = false;
   }
 }

@@ -1,5 +1,5 @@
 // World layout. 1 unit = 1 metre. +x east, +z south, +y up.
-// The Mumbai–Goa distance is compressed (~75 km of flying instead of ~430) so a flight lasts about ten minutes.
+// Mumbai and Goa are 60 km apart here. Levels fly short routes around either airport; `setRoute` swaps the active one.
 
 export const FT = 0.3048;
 export const KT = 0.514444;
@@ -46,25 +46,40 @@ export interface Fix { name: string; x: number; z: number; s: number }
 export const GLIDE = 3 * DEG;
 export const TDZ = 330; // aim point beyond the threshold, m
 
-const goaThr = -GOA.length / 2;
-const aim = goaThr + TDZ;
-const onFinal = (d: number) => fromRunway(GOA, aim - d, 0); // d metres before the aim point
+/** The same strip of tarmac used from the other side. */
+export const MUMBAI_09: Runway = { ...MUMBAI, ident: '09', otherEnd: '27', heading: 90 };
+const onFinal = (r: Runway, d: number, off = 0) => { const p = fromRunway(r, -r.length / 2 + TDZ - d, off); return p; }; // d metres before the aim point
 
-const raw: { name: string; x: number; z: number; r: number }[] = [
-  { name: 'VABB', ...fromRunway(MUMBAI, -MUMBAI.length / 2 + 60, 0), r: 0 },
-  { name: 'JUHU', x: -8600, z: 0, r: 4200 },
-  { name: 'ALIBG', x: -13200, z: 12500, r: 5200 },
-  { name: 'RATNA', x: -12400, z: 27000, r: 9000 },
-  { name: 'MALVN', x: -10400, z: 42000, r: 9000 },
-  { name: 'GOIF', ...onFinal(17500), r: 3800 },
-  { name: 'VOGO', ...onFinal(0), r: 0 },
-];
+type Pt = { name: string; x: number; z: number; r: number };
+type Tab = [number, number][];
+/** Tables are [distance, value]; a negative distance is measured back from the end of the route. */
+interface RouteDef { dest: Runway; pts: Pt[]; alt: Tab; spd: Tab; gs: boolean }
+const take = { name: 'VABB', ...fromRunway(MUMBAI, -MUMBAI.length / 2 + 60, 0), r: 0 };
+/** Dog-leg on to final: `lead` metres flown at an angle before joining `join` metres out. */
+const arrival = (r: Runway, join: number, lead: number, ang: number): Pt[] => {
+  const j = onFinal(r, join), f = fwd(r.heading + ang);
+  return [{ name: 'START', x: j.x - f.x * lead, z: j.z - f.z * lead, r: 0 }, { name: 'FINAL', ...j, r: 3200 }, { name: r.name, ...onFinal(r, 0), r: 0 }];
+};
+export type RouteId = 'world' | 'dep' | 'goa' | 'goaShort' | 'bom' | 'ret' | 'glide';
+export const ROUTES: Record<RouteId, RouteDef> = {
+  // the whole coast: only used to decide where scenery needs detail
+  world: { dest: GOA, gs: true, alt: [[0, 40], [2100, 40], [22000, 6000], [-22000, 2600]], spd: [[0, 160]], pts: [take, { name: 'JUHU', x: -8600, z: 0, r: 4200 }, { name: 'ALIBG', x: -13200, z: 12500, r: 5200 }, { name: 'RATNA', x: -12400, z: 27000, r: 9000 }, { name: 'MALVN', x: -10400, z: 42000, r: 9000 }, { name: 'GOIF', ...onFinal(GOA, 17500), r: 3800 }, { name: 'VOGO', ...onFinal(GOA, 0), r: 0 }] },
+  dep: { dest: GOA, gs: false, alt: [[0, 40], [2100, 40], [8500, 2600], [16000, 3600]], spd: [[0, 160], [5000, 165], [8500, 215], [12000, 235]], pts: [take, { name: 'JUHU', x: -7400, z: 0, r: 3800 }, { name: 'GOA', x: -13200, z: 12500, r: 0 }] },
+  goa: { dest: GOA, gs: true, alt: [[0, 1700]], spd: [[0, 185], [-10800, 180], [-8200, 160], [-5600, 135]], pts: arrival(GOA, 9400, 4200, 28) },
+  goaShort: { dest: GOA, gs: true, alt: [[0, 1700]], spd: [[0, 165], [-8000, 160], [-5400, 135]], pts: arrival(GOA, 7600, 1900, 9) },
+  bom: { dest: MUMBAI, gs: true, alt: [[0, 1500]], spd: [[0, 175], [-9000, 165], [-5600, 137]], pts: arrival(MUMBAI, 8200, 2600, -20) },
+  ret: { dest: MUMBAI_09, gs: true, alt: [[0, 40], [2000, 40], [6500, 750], [11000, 1200]], spd: [[0, 150], [-7000, 150], [-4000, 138]], pts: [take, { name: 'TURN', x: -3000, z: 0, r: 1700 }, { name: 'SEA', x: -6300, z: 3300, r: 1500 }, { name: 'BACK', x: -8500, z: 3300, r: 1550 }, { name: 'FINAL', x: -8500, z: 0, r: 1550 }, { name: 'VABB', ...onFinal(MUMBAI_09, 0), r: 0 }] },
+  glide: { dest: GOA, gs: false, alt: [[0, 5000], [2600, 4850], [-6000, 1500], [-3000, 880], [-1000, 400], [0, 184]], spd: [[0, 215], [-7000, 200], [-5000, 178], [-3000, 158], [-1200, 146], [0, 140]], pts: arrival(GOA, 9000, 8000, 34) },
+};
+export let ROUTE: RouteDef = ROUTES.world;
+export let DEST: Runway = GOA;
 
 export const FIXES: Fix[] = [];
 export const PATH: PathPoint[] = [];
 
 /** Fillet every corner so the line is something a jet can actually fly. */
 function buildPath() {
+  const raw = ROUTE.pts; PATH.length = 0; FIXES.length = 0;
   const pts: { x: number; z: number }[] = [];
   const STEP = 100;
   const line = (ax: number, az: number, bx: number, bz: number) => {
@@ -109,13 +124,15 @@ function buildPath() {
   });
   raw.forEach((r, i) => FIXES.push({ name: r.name, x: r.x, z: r.z, s: PATH[fixAt[i]].s }));
 }
-buildPath();
-
-export const S_END = PATH[PATH.length - 1].s;           // aim point at Goa
-export const CRUISE_FT = 6000;
-export const PLATFORM_FT = 2600;                        // altitude to be level at before the glideslope
-export const S_TOD = S_END - 47000;                     // top of descent
-export const S_GS = S_END - (PLATFORM_FT * FT - GOA.elev) / Math.tan(GLIDE); // glideslope intercept
+export let S_END = 0;                                   // aim point on the destination runway
+/** Make a route the active one. PATH and FIXES are rewritten in place. */
+export function setRoute(id: RouteId) {
+  ROUTE = ROUTES[id]; DEST = ROUTE.dest; buildPath(); S_END = PATH[PATH.length - 1].s;
+  altT = ROUTE.alt.map(([d, v]) => [d < 0 ? S_END + d : d, v]); spdT = ROUTE.spd.map(([d, v]) => [d < 0 ? S_END + d : d, v]);
+  if (id === 'glide') altT[altT.length - 1][0] = S_END;
+  PATH.forEach(p => { p.alt = altAt(p.s) * FT; p.spd = spdAt(p.s); });
+}
+let altT: Tab = [[0, 0]], spdT: Tab = [[0, 0]];
 
 const lerpTable = (t: [number, number][], s: number) => {
   if (s <= t[0][0]) return t[0][1];
@@ -127,15 +144,12 @@ const lerpTable = (t: [number, number][], s: number) => {
 };
 /** Target altitude (feet) at distance s along the route. */
 export function altAt(s: number) {
-  if (s > S_GS) return (GOA.elev + Math.max(0, S_END - s) * Math.tan(GLIDE)) / FT;
-  return lerpTable([[0, 40], [2100, 40], [10500, 3000], [22000, CRUISE_FT], [S_TOD, CRUISE_FT], [S_END - 22000, PLATFORM_FT]], s);
+  const t = lerpTable(altT, s);
+  return ROUTE.gs && s > S_END - 13000 ? Math.min(t, (DEST.elev + Math.max(0, S_END - s) * Math.tan(GLIDE)) / FT) : t;
 }
 /** Target speed (knots IAS) at distance s along the route. */
-export function spdAt(s: number) {
-  return lerpTable([[0, 160], [6500, 165], [11500, 250], [S_TOD, 250], [S_TOD + 9000, 230], [S_END - 21000, 220], [S_END - 15500, 180], [S_END - 12500, 172], [S_END - 7500, VAPP]], s);
-}
+export const spdAt = (s: number) => lerpTable(spdT, s);
 export const V1 = 128, VR = 134, V2 = 140, VAPP = 135, VREF = 130;
-PATH.forEach(p => { p.alt = altAt(p.s) * FT; p.spd = spdAt(p.s); });
 
 /** Closest point on the route, searching around a hint index. */
 export function project(x: number, z: number, hint: number, wide = false) {
@@ -150,3 +164,7 @@ export function project(x: number, z: number, hint: number, wide = false) {
   const ds = dx * p.tx + dz * p.tz;
   return { i: bi, s: p.s + ds, xte: -dx * p.tz + dz * p.tx, tx: p.tx, tz: p.tz }; // xte > 0: right of track
 }
+
+setRoute('world');
+/** Snapshot of the coast-long line, for scenery that is placed once. */
+export const WORLD_PATH: readonly PathPoint[] = PATH.map(p => ({ ...p }));

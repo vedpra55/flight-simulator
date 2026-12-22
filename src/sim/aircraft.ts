@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { DEG, FT, GOA, KT, MUMBAI, fromRunway, toRunway } from './layout';
+import { DEG, DEST, FT, KT, MUMBAI, fromRunway, toRunway } from './layout';
 import { clamp, ground, isWater, lerp, onRunway, smooth } from './terrain';
 
 // Six-degree-of-freedom model of an E190-class twin jet.
@@ -20,7 +20,7 @@ const IX = 2.0e6, IY = 2.4e6, IZ = 6.5e5;
 
 interface Leg { p: Vector3; k: number; c: number; nose: boolean; comp: number; load: number; wheel: number }
 export type CrashKind = 'water' | 'hard' | 'gearup' | 'wing' | 'terrain' | 'nose' | 'building';
-export interface Touchdown { fpm: number; kt: number; pitch: number; bank: number; along: number; across: number; g: number; runway: string | null }
+export interface Touchdown { fpm: number; kt: number; pitch: number; bank: number; along: number; across: number; crab: number; g: number; runway: string | null }
 
 const V = () => new Vector3();
 const X = new Vector3(1, 0, 0);
@@ -35,7 +35,11 @@ export class Aircraft {
   flapIdx = 0; flapPos = 0; gearDown = true; gearPos = 1;
   spoilerArmed = false; speedbrake = false; spoilerPos = 0; autobrake = true;
   lights = false;
-  engineOn = [false, false]; n1 = [0, 0];
+  engineOn = [false, false]; n1 = [0, 0]; failed = [false, false];
+  /** Weather acting on the jet: rough air 0..1, extra vertical air (m/s, down negative), tyre grip 0..1. */
+  turb = 0; downdraft = 0; grip = 1;
+  /** What the pilot's hands have actually moved: big surfaces take time. */
+  private pit = 0; private rol = 0; private yaw = 0; private asym = 0;
   // autopilot commands override the stick when set
   ap: { gamma: number; bank: number } | null = null;
 
@@ -91,6 +95,7 @@ export class Aircraft {
     this.ias = kt * KT; this.tas = this.gs = tas; this.attitude(); this.alpha = a; this.agl = h - ground(x, z) - 2.95;
   }
   private common() {
+    this.failed = [false, false]; this.turb = this.downdraft = 0; this.grip = 1; this.pit = this.rol = this.yaw = this.asym = 0;
     this.crashed = null; this.tailstrike = false; this.touchdowns = []; this.ap = null;
     this.pitchIn = this.rollIn = this.yawIn = 0; this.brake = 0; this.reverse = false;
     this.speedbrake = false; this.spoilerPos = 0; this.phiHold = 0; this.gammaHold = 0; this.airborneFor = 0;
@@ -102,12 +107,23 @@ export class Aircraft {
       .multiply(dq.setFromAxisAngle(t1.set(0, 0, -1), bank * DEG));
   }
 
+  /** Checkpoints: everything needed to put the jet back exactly where it was. */
+  save() {
+    const { throttle, parking, flapIdx, flapPos, gearDown, gearPos, spoilerArmed, lights, gammaHold, phiHold, time, airborneFor } = this;
+    return { v: [this.pos, this.vel, this.omega].map(q => q.toArray()), q: this.quat.toArray(), n1: [...this.n1], on: [...this.engineOn], failed: [...this.failed], turb: this.turb, grip: this.grip, k: { throttle, parking, flapIdx, flapPos, gearDown, gearPos, spoilerArmed, lights, gammaHold, phiHold, time, airborneFor } };
+  }
+  load(s: ReturnType<Aircraft['save']>) {
+    this.common(); this.pos.fromArray(s.v[0]); this.vel.fromArray(s.v[1]); this.omega.fromArray(s.v[2]); this.quat.fromArray(s.q as [number, number, number, number]);
+    this.n1 = [...s.n1]; this.engineOn = [...s.on]; this.failed = [...s.failed]; this.turb = s.turb; this.grip = s.grip; Object.assign(this, s.k); this.onGround = false; this.attitude();
+  }
+
   update(dt: number) {
     const n = Math.max(1, Math.ceil(dt * 200));
     for (let i = 0; i < n && !this.crashed; i++) this.step(dt / n);
   }
 
   get thrustFrac() { return this.n1.reduce((a, n) => a + Math.max(0, (n - 0.2) / 0.8) ** 2, 0) / 2; }
+  get dead() { return this.failed[0] && this.failed[1]; }
   get running() { return this.n1[0] > 0.22 && this.n1[1] > 0.22; }
   get stallSpeed() { const f = this.flapPos; return Math.sqrt((2 * MASS * G) / (1.225 * S * this.tab('max', f))) / KT; }
 
@@ -120,14 +136,16 @@ export class Aircraft {
     this.time += dt;
     // ----- systems -----
     for (let e = 0; e < 2; e++) {
-      const tgt = this.engineOn[e] ? 0.24 + 0.76 * (this.reverse ? 0.62 : this.throttle) : 0;
+      const tgt = this.failed[e] ? 0.05 + 0.12 * smooth(60, 160, this.ias / KT) : this.engineOn[e] ? 0.24 + 0.76 * (this.reverse ? 0.62 : this.throttle) : 0;
       const n = this.n1[e];
-      const rate = n < 0.235 ? 0.035 : n < 0.5 ? 0.16 : 0.26;
+      const rate = n < 0.235 ? 0.04 : n < 0.5 ? 0.085 : 0.17; // big fans spool slowly
       this.n1[e] += clamp(tgt - n, -rate * 1.2 * dt, rate * dt);
     }
     this.flapPos += clamp(this.flapIdx - this.flapPos, -0.45 * dt, 0.45 * dt);
     this.gearPos += clamp((this.gearDown ? 1 : 0) - this.gearPos, -0.16 * dt, 0.16 * dt);
-    const idle = this.throttle < 0.08;
+    const idle = this.throttle < 0.08 || this.dead;
+    // control surfaces lag the hands; with 43 tonnes behind them the jet leans into a turn, it does not snap
+    this.pit += (this.pitchIn - this.pit) * Math.min(1, dt * 4.2); this.rol += (this.rollIn - this.rol) * Math.min(1, dt * 2.7); this.yaw += (this.yawIn - this.yaw) * Math.min(1, dt * 4);
     const groundSpoil = this.spoilerArmed && this.onGround && idle && (this.gs > 20 || this.spoilerPos > 0.5) && this.gs > 3;
     const spTgt = groundSpoil ? 1 : this.speedbrake && !this.onGround ? 0.5 : 0;
     this.spoilerPos += clamp(spTgt - this.spoilerPos, -2 * dt, 2.5 * dt);
@@ -138,7 +156,9 @@ export class Aircraft {
     const gustV = this.gust * smooth(3, 60, this.agl);
     const T = this.time;
     t1.copy(this.vel).sub(this.wind);
-    t1.y -= gustV * (Math.sin(T * 1.7) * 0.6 + Math.sin(T * 3.1 + 1) * 0.4 + Math.sin(T * 0.63) * 0.6);
+    t1.y -= gustV * (Math.sin(T * 1.7) * 0.6 + Math.sin(T * 3.1 + 1) * 0.4 + Math.sin(T * 0.63) * 0.6) + this.downdraft * smooth(8, 90, this.agl);
+    const air = this.turb * smooth(2, 40, this.agl);
+    t1.y -= air * 3.4 * (Math.sin(T * 2.3) * Math.sin(T * 0.41) + 0.6 * Math.sin(T * 5.3 + 2) + 0.35 * Math.sin(T * 9.7)); t1.x -= air * 2.6 * Math.sin(T * 1.13 + 1) ; t1.z -= air * 2.6 * Math.sin(T * 0.83);
     qi.copy(this.quat).invert();
     const vb = t2.copy(t1).applyQuaternion(qi);
     const speed = Math.max(vb.length(), 0.01);
@@ -169,6 +189,9 @@ export class Aircraft {
     force.copy(vhat).multiplyScalar(-q * S * cd);
     force.addScaledVector(t4.crossVectors(X, vhat).normalize(), q * S * cl);
     force.x -= q * S * 0.95 * this.beta;
+    const each = this.n1.map(n => Math.max(0, (n - 0.2) / 0.8) ** 2);
+    const lapse = Math.pow(rho / 1.225, 0.75) * (1 - 0.22 * clamp(speed / 260, 0, 1));
+    this.asym = ((each[0] - each[1]) / 2) * TMAX * lapse * 4.9 / IY; // yaw acceleration from uneven thrust, + = nose right
     const thr = this.thrustFrac * TMAX * Math.pow(rho / 1.225, 0.75) * (1 - 0.22 * clamp(speed / 260, 0, 1));
     force.z -= this.reverse && this.onGround ? -thr * 0.42 : thr;
     const aeroUp = force.y;
@@ -200,10 +223,10 @@ export class Aircraft {
       const vl = v.x * wf.x + v.z * wf.z, vr = -v.x * wf.z + v.z * wf.x;
       const paved = !!onRunway(wx, wz);
       let br = leg.nose ? 0 : Math.max(this.brake, this.parking ? 1 : 0);
-      if (!leg.nose && this.autobrake && this.spoilerPos > 0.6 && this.onGround) br = Math.max(br, 0.42);
-      const mu = (paved ? 0.016 : 0.07) * Math.min(1, Math.abs(vl)) + br * 0.42;
+      if (!leg.nose && this.autobrake && this.spoilerPos > 0.6 && this.onGround) br = Math.max(br, 0.55);
+      const mu = (paved ? 0.016 : 0.07) * Math.min(1, Math.abs(vl)) + br * 0.42 * this.grip;
       const Fl = -clamp(vl * 0.8, -mu, mu) * N;
-      const Fr = -clamp(vr * 0.55, -0.72, 0.72) * N;
+      const Fr = -clamp(vr * 0.55, -0.72 * (0.45 + 0.55 * this.grip), 0.72 * (0.45 + 0.55 * this.grip)) * N;
       leg.wheel += (vl / 0.5) * dt;
       const F = t4.set(wf.x * Fl - wf.z * Fr, N, wf.z * Fl + wf.x * Fr);
       force.add(F);
@@ -213,8 +236,8 @@ export class Aircraft {
     this.onGround = contact > 0;
     if (this.onGround && !was && this.airborneFor > 3) {
       const rw = onRunway(this.pos.x, this.pos.z);
-      const p = toRunway(rw ?? GOA, this.pos.x, this.pos.z);
-      const td: Touchdown = { fpm: impact / FT * 60, kt: this.ias / KT, pitch: this.theta / DEG, bank: this.phi / DEG, along: p.along + (rw ?? GOA).length / 2, across: p.across, g: 1 + impact * 0.42, runway: rw?.name ?? null };
+      const ref = !rw || rw.name === DEST.name ? DEST : rw, p = toRunway(ref, this.pos.x, this.pos.z);
+      const td: Touchdown = { fpm: impact / FT * 60, kt: this.ias / KT, pitch: this.theta / DEG, bank: this.phi / DEG, along: p.along + ref.length / 2, across: p.across, crab: Math.atan2(Math.sin(this.psi - Math.atan2(this.vel.x, -this.vel.z)), Math.cos(this.psi - Math.atan2(this.vel.x, -this.vel.z))) / DEG, g: 1 + impact * 0.42, runway: rw?.name ?? null };
       this.touchdowns.push(td);
       if (impact > 6.2) return this.crash('hard');
       if (this.theta < -4 * DEG && impact > 2.2) return this.crash('nose');
@@ -255,10 +278,12 @@ export class Aircraft {
       const a = smooth(92, 128, kt);
       this.gammaHold = 6 * DEG; this.phiHold = 0; this.hadPitch = true;
       let rate: number, gx: number;
-      const up = this.ap ? 0 : this.pitchIn;
-      if (up > 0.05) { rate = (up * 5.6 * DEG) * smooth(10.8, 7.5, 0) + up * 5.6 * DEG * (1 - smooth(8.5, 10.6, this.theta / DEG)); gx = 5 * a; }
+      const up = this.ap ? 0 : this.pit;
+      if (up > 0.05) { rate = (up * 4.6 * DEG) * smooth(10.8, 7.5, 0) + up * 4.6 * DEG * (1 - smooth(8.5, 10.6, this.theta / DEG)); gx = 5 * a; }
       else { rate = -2.6 * DEG; gx = 1.6 * smooth(40, 110, kt); if (this.theta < 0.3 * DEG) rate = 0; }
-      return { x: rate, y: -this.yawIn * 3 * DEG * a, z: 0, gx, gy: 0.9 * auth, gz: 2.5 * auth };
+      // a dead engine drags the nose; rudder grows with speed
+      const psid = this.yaw * 7.5 * DEG * smooth(35, 110, kt) + this.asym * 0.6;
+      return { x: rate, y: -psid, z: 0, gx, gy: 0.9 * auth + (Math.abs(this.asym) > 0.005 ? 0.5 : 0), gz: 2.5 * auth };
     }
     // --- pitch ---
     let gdot: number;
@@ -266,8 +291,8 @@ export class Aircraft {
     if (this.ap) {
       this.gammaHold = this.ap.gamma;
       gdot = clamp((this.gammaHold - this.gamma) * 0.7, -lim * 0.35, lim * 0.35);
-    } else if (Math.abs(this.pitchIn) > 0.02) {
-      gdot = this.pitchIn * (this.pitchIn > 0 ? 0.52 : 0.42) * (G / V0);
+    } else if (Math.abs(this.pitchIn) > 0.02 || Math.abs(this.pit) > 0.12) {
+      gdot = this.pit * (this.pit > 0 ? 0.46 : 0.38) * (G / V0);
       if (this.theta > 18 * DEG) gdot = Math.min(gdot, 0);
       if (this.theta < -13 * DEG) gdot = Math.max(gdot, 0);
       this.hadPitch = true;
@@ -284,7 +309,7 @@ export class Aircraft {
       gdot = clamp((this.gammaHold - this.gamma) * 0.8, -lim, lim);
     }
     // flare law: with idle thrust close to the ground she settles gently instead of floating down the runway
-    if (!this.ap && this.gearPos > 0.9 && this.flapPos > 2.5 && this.agl < 14 && this.throttle < 0.15) {
+    if (!this.ap && this.gearPos > 0.9 && this.flapPos > 2.5 && this.agl < 14 && (this.throttle < 0.15 || this.dead)) {
       const want = -lerp(0.75, 1.5, smooth(1, 12, this.agl)) * DEG;
       if (this.gamma > want) { gdot = Math.min(gdot, clamp((want - this.gamma) * 1.1, -0.022, 0.022)); this.gammaHold = Math.min(this.gammaHold, want); }
     }
@@ -295,21 +320,23 @@ export class Aircraft {
     // --- roll ---
     let phiDot: number;
     if (this.ap) { this.phiHold = this.ap.bank; phiDot = clamp((this.phiHold - this.phi) * 1.1, -9 * DEG, 9 * DEG); }
-    else if (Math.abs(this.rollIn) > 0.02) {
-      phiDot = this.rollIn * 19 * DEG;
-      const over = this.phi * Math.sign(this.rollIn);
+    else if (Math.abs(this.rollIn) > 0.02 || Math.abs(this.rol) > 0.1) {
+      phiDot = this.rol * 17 * DEG;
+      const over = this.phi * Math.sign(this.rol);
       phiDot *= 1 - smooth(27 * DEG, 36 * DEG, over);
       this.phiHold = this.phi;
     } else {
       if (Math.abs(this.phiHold) < 4 * DEG) this.phiHold *= Math.exp(-dt * 1.2);
       phiDot = clamp((this.phiHold - this.phi) * 1.6, -15 * DEG, 15 * DEG);
     }
+    // sideslip rolls the wings; rough air throws them about
+    phiDot += -0.7 * this.beta + this.turb * smooth(4, 60, this.agl) * (Math.sin(this.time * 1.31) * Math.sin(this.time * 0.37 + 1) * 5.5 + Math.sin(this.time * 3.7) * 1.8) * DEG;
     // --- yaw: coordinate the turn, weathercock, rudder ---
-    const psiDot = (G * Math.tan(clamp(this.phi, -1.2, 1.2))) / V0 + 1.1 * this.beta + this.yawIn * 3.2 * DEG;
+    const psiDot = (G * Math.tan(clamp(this.phi, -1.2, 1.2))) / V0 + 1.1 * this.beta + this.yaw * (3.2 + 5.5 * smooth(60, 15, this.agl)) * DEG + this.asym * 0.42;
     const st = Math.sin(this.theta), ct = Math.cos(this.theta), sp = Math.sin(this.phi), cp = Math.cos(this.phi);
     const p = phiDot - psiDot * st, qq = thDot * cp + psiDot * ct * sp, r = -thDot * sp + psiDot * ct * cp;
     void cl;
-    return { x: qq, y: -r, z: -p, gx: 5.5 * auth, gy: 3.2 * auth, gz: 5 * auth };
+    return { x: qq, y: -r, z: -p, gx: 4.4 * auth, gy: 2.6 * auth, gz: 3.4 * auth };
   }
 
   private attitude() {

@@ -3,22 +3,28 @@
 <head>
 <meta charset="utf-8" />
 <title>Goa Bound</title>
-<meta name="claude:search" content="Goa Bound is a playable 3D flight simulator in the browser. You captain a Jazz Airlines jet from Mumbai to Goa with a talking first officer, tower radio, takeoff, cruise and a hand-flown landing. Bright low-poly coast, sunset sky, cockpit, cabin and chase cameras. Flight sim, plane game, landing game." />
+<meta name="claude:search" content="Goa Bound is a playable 3D flight simulator in the browser with six short levels. Captain a Jazz Airlines jet between Mumbai and Goa: first flight, monsoon rain, crosswind, engine failure, night thunderstorm and a landing with no engines. Realistic coast, weather, cockpit and cabin, a talking first officer, stars and checkpoints. Flight sim, plane game, landing game." />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 </head>
 <body>
 <canvas id="gl"></canvas>
 <canvas id="sym"></canvas>
+<div id="edge"></div>
 <div id="bars"><i></i><i></i></div>
 
 <div id="hud" hidden>
-  <section id="card" aria-live="polite"><p class="ph"></p><h2></h2><p class="why"></p><div class="tg"></div><div class="keys"></div></section>
+  <section id="task" aria-live="polite"><div class="keys"></div><h2></h2><div class="bar"><i></i></div><p></p></section>
+  <div id="feed" role="status"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><path class="ok" d="M19 33.5 28.5 43 46 23"/><path class="no" d="M22 22 42 42M42 22 22 42"/></svg><div><b></b><span></span></div></div>
+  <div id="warn" role="alert"><b></b><span></span></div>
   <div id="nav"><b id="hdg">270°</b><span id="next"></span></div>
-  <div id="spd" class="num"><b>0</b><span>knots</span><em></em></div>
-  <div id="alt" class="num"><b>0</b><span>feet</span><em></em></div>
-  <div id="mapw"><canvas id="map" width="440" height="300"></canvas><div class="bar" title="Route flown"><i id="prog"></i></div><div class="bar b2" title="Passenger comfort"><i id="comf"></i></div></div>
-  <div id="sys"></div>
-  <div id="warn" role="alert"></div>
+  <div id="spd" class="num"><i class="tape"><u></u><s></s></i><b>0</b><span>knots</span><em></em></div>
+  <div id="alt" class="num"><i class="tape"><u></u><s></s></i><b>0</b><span>feet</span><em></em></div>
+  <div id="mapw"><canvas id="map" width="440" height="300"></canvas><p id="ck">Checkpoint saved</p></div>
+  <div id="inst">
+    <figure id="iFlap"><svg viewBox="0 0 96 48"><path class="w" d="M4 25C10 14 34 11 62 18L66 27C44 31 12 32 4 25Z"/><path class="f" d="M62 18 91 26 66 27Z"/></svg><figcaption>Flaps <b></b></figcaption></figure>
+    <figure id="iGear"><svg viewBox="0 0 96 48"><g><circle cx="48" cy="11" r="7"/><circle cx="24" cy="35" r="7"/><circle cx="72" cy="35" r="7"/></g></svg><figcaption>Gear <b></b></figcaption></figure>
+    <figure id="iThr"><div><i><u></u></i><i><u></u></i></div><figcaption>Thrust <b></b></figcaption></figure>
+  </div>
   <div id="subs"></div>
   <div id="touch">
     <div id="stick"><i></i></div><div id="thr"><i></i><span>Thrust</span></div>
@@ -27,17 +33,22 @@
   <button id="menuBtn" aria-label="Pause">II</button>
 </div>
 
+<div id="cut" hidden><b></b><span></span></div>
 <div id="load"><p id="loadT">Building the Konkan coast</p><div class="bar"><i id="loadB"></i></div></div>
 
 <main id="menu" class="screen" hidden>
   <div class="mark">Jazz Airlines <b>427</b></div>
   <h1>Goa<br>Bound</h1>
-  <p class="lead">You are the captain. 96 seats, one clear afternoon, Mumbai to Goa.</p>
-  <div class="acts"><button class="go" data-do="start">Start the flight</button><button data-do="approach">Practise the landing</button><button data-do="controls">Controls</button><button data-do="settings">Settings</button></div>
-  <p class="foot">About 12 minutes. Best with sound and a keyboard; gamepad and touch work too.</p>
+  <p class="lead">Six flights between Mumbai and Goa. Each one asks a little more of you.</p>
+  <div class="acts"><button class="go" id="mGo" data-do="continue">Fly</button><button data-do="levels">Levels</button><button data-do="controls">Controls</button><button data-do="settings">Settings</button></div>
+  <p class="foot">3 to 5 minutes a flight. Best with sound and a keyboard; gamepad and touch work too.</p>
 </main>
 
-<div id="pause" class="screen" hidden><h1 class="sm">Paused</h1><div class="acts"><button class="go" data-do="resume">Resume</button><button data-do="controls">Controls</button><button data-do="settings">Settings</button><button data-do="menu">Quit to menu</button></div></div>
+<div id="levels" class="screen sheet" hidden><h1 class="sm">Choose a flight</h1><div id="lvl"></div><div class="acts"><button data-do="menu">Back</button></div></div>
+
+<div id="brief" class="screen" hidden><p class="mark" id="bMark"></p><h1 class="md" id="bTitle"></h1><p class="lead" id="bLead"></p><dl id="bWx"></dl><ul id="bTips"></ul><div class="acts"><button class="go" data-do="fly">Take the controls</button><button data-do="levels">All levels</button></div></div>
+
+<div id="pause" class="screen" hidden><h1 class="sm">Paused</h1><div class="acts"><button class="go" data-do="resume">Resume</button><button data-do="check" id="pCk">Last checkpoint</button><button data-do="restart">Restart level</button><button data-do="controls">Controls</button><button data-do="settings">Settings</button><button data-do="levels">Quit</button></div></div>
 
 <div id="controls" class="screen sheet" hidden><h1 class="sm">Controls</h1><div class="cols" id="keylist"></div><div class="acts"><button class="go" data-do="back">Done</button></div></div>
 
@@ -46,11 +57,12 @@
     <label>Volume<input type="range" id="oVol" min="0" max="1" step="0.05"></label>
     <label>Spoken voices<input type="checkbox" id="oVoice"></label>
     <label>Flight-path gates<input type="checkbox" id="oGates"></label>
+    <label>Camera shake<input type="checkbox" id="oShake"></label>
     <label>Invert pitch (up arrow raises the nose)<input type="checkbox" id="oInv"></label>
     <label>Graphics<select id="oQ"><option value="low">Fast</option><option value="med">Balanced</option><option value="high">Beautiful</option></select></label>
   </div><div class="acts"><button class="go" data-do="back">Done</button></div></div>
 
-<div id="end" class="screen" hidden><p class="mark" id="eMark"></p><h1 id="eTitle"></h1><p class="lead" id="eLead"></p><dl id="eStats"></dl><div class="acts" id="eActs"></div></div>
+<div id="end" class="screen" hidden><p class="mark" id="eMark"></p><div id="stars" aria-hidden="true"></div><h1 class="md" id="eTitle"></h1><p class="lead" id="eLead"></p><dl id="eStats"></dl><div class="acts" id="eActs"></div></div>
 <div id="fade"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

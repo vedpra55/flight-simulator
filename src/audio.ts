@@ -51,10 +51,16 @@ export class Sound {
   chime() { this.burst(1.1, 784, 0.13, 'sine'); setTimeout(() => this.burst(1.5, 622, 0.13, 'sine'), 380); }
   gate() { this.burst(0.35, 1318, 0.045, 'sine'); setTimeout(() => this.burst(0.5, 1975, 0.04, 'sine'), 70); }
   warn() { this.burst(0.16, 880, 0.12, 'square', 860); setTimeout(() => this.burst(0.2, 660, 0.12, 'square', 650), 170); }
+  good() { this.burst(0.16, 880, 0.09, 'sine'); setTimeout(() => this.burst(0.34, 1318, 0.1, 'sine'), 90); }
+  bad() { this.burst(0.2, 233, 0.16, 'square', 208); setTimeout(() => this.burst(0.3, 185, 0.16, 'square', 165), 150); }
+  star(i: number) { this.burst(0.7, [784, 988, 1318][i], 0.14, 'sine'); this.burst(0.5, [1568, 1976, 2637][i], 0.04, 'sine'); }
+  alarm() { for (let i = 0; i < 6; i++) setTimeout(() => this.burst(0.17, i % 2 ? 760 : 1010, 0.11, 'square'), i * 190); }
+  bang() { this.hit(1.1, 160, 2.2); this.hit(0.35, 900, 0.8); this.burst(0.7, 80, 0.8, 'sine', 24); }
   apDisc() { for (let i = 0; i < 3; i++) setTimeout(() => this.burst(0.11, i % 2 ? 700 : 1000, 0.09, 'square'), i * 120); }
   thunk() { this.hit(0.35, 130, 1.1); this.burst(0.2, 70, 0.4, 'sine', 40); }
   touchdown(k: number) { this.hit(0.55, 110, 0.8 + k); this.burst(0.3, 62, 0.5 + k * 0.4, 'sine', 30); this.hit(0.42, 1900, 0.28, 'bandpass', 2.5, 0.02); this.hit(0.5, 1500, 0.2, 'bandpass', 3, 0.12); }
   boom() { this.hit(3.6, 240, 2.6); this.hit(1.2, 1300, 1.0); this.burst(1.6, 90, 1.2, 'sine', 22); for (let i = 0; i < 9; i++) this.hit(0.25 + Math.random() * 0.4, 500 + Math.random() * 2500, 0.4, 'bandpass', 1.5, 0.25 + Math.random() * 1.8); }
+  thunder(k: number) { this.hit(4.5, 95, 1.7 * k, 'lowpass', 0.8, (1 - k) * 2.4); this.hit(2.2, 380, 0.6 * k, 'lowpass', 0.6, (1 - k) * 2.4); }
   splash() { this.hit(3, 900, 1.8, 'bandpass', 0.4); this.hit(2.2, 160, 1.8); }
   applause() { for (let i = 0; i < 520; i++) { const t = Math.random() * 5; if (Math.random() > Math.min(1, t * 2) * Math.min(1, (5 - t) * 0.5)) continue; this.hit(0.028, 900 + Math.random() * 1700, 0.10 + Math.random() * 0.1, 'bandpass', 1.6, t); } }
   static(len = 0.12) { this.hit(len, 2300, 0.12, 'bandpass', 0.8); }

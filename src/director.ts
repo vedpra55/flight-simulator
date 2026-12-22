@@ -1,126 +1,163 @@
 import { Aircraft, FLAPS } from './sim/aircraft';
 import type { Autopilot } from './sim/autopilot';
-import type { Sound, Voice } from './audio';
-import { CRUISE_FT, DEG, FT, GOA, KT, S_END, S_TOD, V1, V2, VAPP, VR, altAt, spdAt, toRunway } from './sim/layout';
-import { clamp } from './sim/terrain';
+import type { Voice } from './audio';
+import { DEG, DEST, FT, KT, S_END, V1, V2, VAPP, VR, altAt, spdAt, toRunway } from './sim/layout';
+import { clamp, smooth } from './sim/terrain';
+import { Level, setWind } from './levels';
 
-// The first officer, Maya, and the controllers. Steps run in order; each one watches the real aircraft state.
+// The first officer, Maya, the controllers and the scenario. Steps run in order; each one watches the real aircraft.
 
-export interface Target { label: string; now: string; goal: string; ok: boolean }
-export interface Card { phase: string; title: string; why: string; keys: [string, string][]; targets: Target[] }
-interface Step { id: string; phase: string; title: string; why: string; keys?: [string, string][]; when?: () => boolean; done: () => boolean; enter?: () => void; say?: string; targets?: () => Target[]; radio?: { from: string; text: string; back: string } }
-
-export const PHASES = ['Preflight', 'Takeoff', 'Climb', 'Cruise', 'Descent', 'Approach', 'Landing'];
+export type FeedKind = 'good' | 'bad' | 'info' | 'great';
+export type Feed = (kind: FeedKind, title: string, detail?: string) => void;
+export interface Card { title: string; why: string; keys: [string, string][]; progress: number | null; urgent: boolean }
+interface Step {
+  title: string; why: string; keys?: [string, string][]; ok?: string; urgent?: boolean; say?: string; radio?: [string, string];
+  when?: () => boolean; done: () => boolean; enter?: () => void; bar?: () => number;
+}
+export interface Sounds { say(t: string, k: Voice): void; ui(): void; warn(): void; alarm(): void; bang(): void; chime(): void }
+export const flapName = (i: number) => (FLAPS[i].name === 'FULL' ? 'full' : FLAPS[i].name);
 
 export class Director {
-  i = 0; waiting = false; pending: { back: string; t: number } | null = null; acked = false; private t = 0; private stepT = 0; private steps: Step[]; private flags = new Set<string>(); private warnT: Record<string, number> = {};
-  warning = ''; done = false; gatesHit = 0; gatesSeen = 0; comfort = 100; maxBank = 0; private lastAgl = 0; fuel = 100;
-  constructor(private a: Aircraft, private ap: Autopilot, private snd: Sound, private sub: (who: string, text: string, kind: Voice, secs?: number) => void) { this.steps = this.script(); }
+  i = 0; ids: string[] = []; waiting = false; warning = ''; danger = 0; done = false; again = false; gatesHit = 0; gatesSeen = 0; comfort = 100; missed = 0; retries = 0; bad = 0; t = 0;
+  level!: Level; leg = 0; shear = 0; lastBad = '';
+  private stepT = 0; private started = false; private flags = new Set<string>(); private warnT = 0; private lastAgl = 0; private lib: Record<string, Step>; private badT: Record<string, number> = {}; private failT = 0; private overT = 0;
+  constructor(private a: Aircraft, private ap: Autopilot, private snd: Sounds, private sub: (who: string, text: string, kind: Voice) => void, private feed: Feed) { this.lib = this.script(); }
 
-  reset() { this.i = 0; this.t = this.stepT = 0; this.pending = null; this.acked = false; this.flags.clear(); this.warnT = {}; this.warning = ''; this.done = false; this.gatesHit = this.gatesSeen = 0; this.comfort = 100; this.maxBank = 0; this.lastAgl = 0; this.started = false; }
-  private started = false;
-  jump(id: string) { this.i = this.steps.findIndex(s => s.id === id); this.started = false; this.pending = null; for (const f of ['80', 'v1', 'vr', 'pc', 'cruise1', 'cruise2']) this.flags.add(f); }
-  get step() { return this.steps[this.i]; }
+  begin(L: Level, leg = 0) { this.level = L; this.leg = leg; this.ids = L.legs[leg].steps; this.i = 0; this.started = this.waiting = this.done = this.again = false; this.warning = ''; this.danger = 0; this.stepT = 0; this.lastAgl = this.a.agl / FT; this.warnT = 0; this.badT = {}; this.failT = 0; if (leg === 0) { this.flags.clear(); this.t = 0; this.gatesHit = this.gatesSeen = this.missed = this.retries = this.bad = 0; this.comfort = 100; this.shear = 0; } for (const k of [...this.flags]) if (/^h\d/.test(k)) this.flags.delete(k); }
+  save() { return { i: this.i, leg: this.leg, flags: [...this.flags], gatesHit: this.gatesHit, gatesSeen: this.gatesSeen, comfort: this.comfort, t: this.t, shear: this.shear, failT: this.failT }; }
+  load(s: ReturnType<Director['save']>) { this.ids = this.level.legs[s.leg].steps; Object.assign(this, { i: s.i, leg: s.leg, flags: new Set(s.flags), gatesHit: s.gatesHit, gatesSeen: s.gatesSeen, comfort: s.comfort, t: s.t, shear: s.shear, failT: s.failT }); this.started = this.waiting = this.done = this.again = false; this.warning = ''; this.danger = 0; this.lastAgl = this.a.agl / FT; this.badT = {}; this.retries++; }
+  /** Skip to a step after a go-around. */
+  resume(i: number) { this.i = i; this.started = this.waiting = this.again = false; this.warning = ''; this.danger = 0; this.missed++; this.lastAgl = this.a.agl / FT; for (const k of [...this.flags]) if (/^h\d/.test(k)) this.flags.delete(k); if (this.shear > 0) this.shear = 3; }
+  get canGoAround() { return this.leg === this.level.legs.length - 1 && !this.a.dead && !this.a.onGround && this.i > this.ids.indexOf('gear') && this.ids.includes('gear'); }
+  get id() { return this.ids[this.i] ?? ''; }
+  get step(): Step | undefined { return this.lib[this.id]; }
   talk(who: string, text: string, kind: Voice) { this.sub(who, text, kind); this.snd.say(text, kind); }
   private fo(text: string) { this.talk('Maya', text, 'fo'); }
   private once(k: string) { if (this.flags.has(k)) return false; this.flags.add(k); return true; }
+  /** Something went wrong and the pilot can fix it. The same message never nags. */
+  oops(title: string, fix: string, gap = 5) { if ((this.badT[title] ?? -99) > this.t - gap) return; this.badT[title] = this.t; this.lastBad = title; this.bad++; this.feed('bad', title, fix); }
 
-  ack() { if (!this.pending) return false; this.talk('You', this.pending.back, 'you'); this.pending = null; this.acked = true; return true; }
-
-  private script(): Step[] {
-    const a = this.a, ap = this.ap; const kt = () => a.ias / KT, ft = () => a.pos.y / FT, pitch = () => a.theta / DEG;
-    const T = {
-      spd: (g: () => number, tol = 12): (() => Target) => () => ({ label: 'Speed', now: `${Math.round(kt())}`, goal: `${Math.round(g())} kt`, ok: Math.abs(kt() - g()) < tol }),
-      alt: (g: () => number, tol = 220): (() => Target) => () => ({ label: 'Altitude', now: Math.round(ft() / 10) * 10 + '', goal: `${(Math.round(g() / 50) * 50).toLocaleString('en-IN')} ft`, ok: Math.abs(ft() - g()) < tol }),
-      nose: (lo: number, hi: number): (() => Target) => () => ({ label: 'Nose', now: `${pitch() >= 0 ? '+' : '−'}${Math.abs(pitch()).toFixed(0)}°`, goal: lo === hi ? `${lo}°` : `${lo}° to ${hi}°`, ok: pitch() > lo - 1 && pitch() < hi + 1 }),
-      flap: (n: number): (() => Target) => () => ({ label: 'Flaps', now: FLAPS[a.flapIdx].name, goal: FLAPS[n].name, ok: a.flapIdx === n }),
-      gear: (d: boolean): (() => Target) => () => ({ label: 'Gear', now: a.gearPos > 0.97 ? 'Down' : a.gearPos < 0.03 ? 'Up' : 'Moving', goal: d ? 'Down' : 'Up', ok: a.gearDown === d }),
-      thr: (lo: number, hi: number, g: string): (() => Target) => () => ({ label: 'Thrust', now: `${Math.round(a.throttle * 100)}%`, goal: g, ok: a.throttle >= lo && a.throttle <= hi }),
-      vs: (g: number): (() => Target) => () => { const v = a.vs / FT * 60; return { label: 'Vertical speed', now: `${Math.round(v / 50) * 50}`, goal: `${g} fpm`, ok: Math.abs(v - g) < 400 }; },
+  private script(): Record<string, Step> {
+    const a = this.a, ap = this.ap; const kt = () => a.ias / KT, ft = () => a.pos.y / FT, near = (d: number) => () => S_END - ap.s < d;
+    const slow = (lim: number, idx: number, from = 185): Partial<Step> => ({ bar: () => a.flapIdx >= idx ? 1 : kt() > lim ? 0.7 * clamp((from - kt()) / Math.max(5, from - lim), 0, 1) : 0.7 + 0.3 * clamp((a.flapIdx - idx + 2) / 2, 0, 1) });
+    const fly: [string, string][] = [['W S', 'nose'], ['A D', 'bank'], ['R F', 'thrust']];
+    return {
+      start: { title: 'Start the engines', why: 'Both fans spin up to idle.', keys: [['I', 'engines']], ok: 'Engines running', say: 'Cabin is ready, Captain. Start both engines, please.', done: () => a.running, bar: () => Math.min(...a.n1) / 0.22 },
+      flaps: { title: 'Set flaps 2', why: 'Flaps bend the wing so it lifts at a lower speed.', keys: [['V', 'flaps down']], ok: 'Flaps 2 set', say: 'Flaps two for take-off.', done: () => a.flapIdx === 2, bar: () => a.flapIdx / 2 },
+      park: { title: 'Release the parking brake', why: 'Nothing moves until this is off.', keys: [['P', 'brake']], ok: 'Brake released', radio: ['Mumbai Tower', 'Jazz 427, wind calm, runway 27, cleared for take-off.'], done: () => !a.parking },
+      power: { title: 'Hold for full power', why: 'Big fans need a few seconds to wind up.', keys: [['R', 'thrust']], ok: 'Take-off power', say: 'Your aircraft, Captain.', done: () => a.throttle > 0.93, bar: () => a.throttle / 0.93 },
+      roll: { title: `Keep straight until ${VR} knots`, why: 'Small taps. Then raise the nose.', keys: [['A D', 'steer']], done: () => kt() >= VR - 2, bar: () => kt() / VR },
+      rotate: { title: 'Raise the nose', why: 'Hold it back until she leaves the ground, then let go.', keys: [['S', 'nose up']], ok: 'Airborne', done: () => !a.onGround && a.agl > 5, bar: () => a.theta / DEG / 8 },
+      gearup: { title: 'Wheels up', why: 'The gear is pure drag now.', keys: [['G', 'gear']], ok: 'Gear up', say: 'Positive climb. Gear up.', done: () => !a.gearDown },
+      climb: { title: 'Climb through the gates', why: 'Put the white marker inside the amber ring.', keys: fly, ok: 'Nice climb', radio: ['Mumbai Departure', 'Jazz 427, radar contact. Climb on course, have a good flight.'], done: () => ap.s > 9400 || (ft() > 1700 && ap.s > 7600), bar: () => (ap.s - 3600) / 5600 },
+      line: { title: 'Turn on to the runway line', why: 'Follow the amber ring. Ease the speed back.', keys: fly, ok: 'Lined up', radio: ['Approach', 'Jazz 427, you are number one. Join the final approach.'], done: near(8900), bar: () => 1 - (S_END - ap.s - 8900) / Math.max(1, S_END - 8900) },
+      gear: { title: 'Wheels down', why: 'Three green lights means locked. The drag slows you as well.', keys: [['G', 'gear']], ok: 'Gear down, three green', say: 'Gear down, please.', done: () => a.gearDown && a.gearPos > 0.95, when: () => S_END - ap.s < 9400, bar: () => a.gearPos },
+      flap5: { title: 'Slow to 180, then flaps 5', why: 'Less thrust first. Press V twice once the speed is below 180.', keys: [['F', 'slow'], ['V', 'flaps']], ok: 'Flaps 5 set', done: () => a.flapIdx >= 4, ...slow(180, 4, 195) },
+      full: { title: 'Slow to 165, then full flaps', why: 'The last notch, for the slowest landing.', keys: [['F', 'slow'], ['V', 'flaps']], ok: 'Landing flaps set', done: () => a.flapIdx >= 5, ...slow(165, 5, 182) },
+      flap3: { title: 'Flaps 3 for one engine', why: 'More flap would be more drag than one engine can carry.', keys: [['V', 'flaps']], ok: 'Flaps 3 set', done: () => a.flapIdx >= 3, bar: () => a.flapIdx / 3 },
+      arm: { title: 'Arm the spoilers', why: 'They press her on to the wheels at touchdown.', keys: [['B', 'spoilers']], ok: 'Ready to land', done: () => a.spoilerArmed },
+      final: { title: 'Fly down to the runway', why: `Marker on the runway numbers. Hold ${VAPP} knots.`, keys: fly, radio: ['Tower', 'Jazz 427, cleared to land.'], done: () => a.agl < 10.5 && near(1700)(), bar: () => 1 - (S_END - ap.s) / 8000 },
+      flare: { title: 'Thrust off, nose up a little', why: 'Two or three degrees, then let her settle.', keys: [['F', 'thrust off'], ['S', 'gently']], done: () => a.onGround },
+      stop: { title: 'Brake', why: 'Keep her straight until you stop.', keys: [['F', 'reverse'], ['Space', 'brakes'], ['A D', 'steer']], done: () => a.onGround && a.gs < 1.6, bar: () => 1 - a.gs / 70 },
+      // --- one engine ---
+      swing: { title: 'Engine failure: hold her straight', why: 'Q for left rudder, lean left with A. Keep full thrust.', keys: [['Q', 'rudder'], ['A', 'bank'], ['R', 'full thrust']], urgent: true, ok: 'She is under control', say: 'Right engine failure! Left rudder. Keep climbing.', done: () => this.stepT > 3 && a.agl > 25 && Math.abs(ap.xte) < 260 && a.vs > 1, bar: () => clamp(this.stepT / 3, 0, 1) * clamp(a.agl / 25, 0, 1) },
+      circuit: { title: 'Turn back over the sea', why: 'Gentle left turn, then right, back to the runway. Follow the ring.', keys: fly, ok: 'Runway ahead', radio: ['Mumbai Tower', 'Jazz 427, roger your mayday. Any runway is yours. Fire crews are standing by.'], done: near(6000), bar: () => ap.s / (S_END - 6000) },
+      // --- no engines ---
+      relight: { title: 'Both engines are out: try a restart', why: 'Hold about 215 knots with the nose down.', keys: [['I', 'restart']], urgent: true, when: () => a.failed[0], done: () => this.flags.has('relit') || this.stepT > 14, bar: () => this.stepT / 14 },
+      glide: { title: 'Glide to Goa', why: 'Follow the ring. Too high: B for air brakes. Never let the speed run down.', keys: [['W S', 'nose'], ['A D', 'bank'], ['B', 'air brakes']], ok: 'You will make it', radio: ['Goa Tower', 'Jazz 427, roger mayday. The runway is clear. All yours.'], done: near(5200), bar: () => ap.s / (S_END - 5200) },
+      gear6: { title: 'Wheels down now', why: 'They fall by their own weight. No going back.', keys: [['G', 'gear']], ok: 'Gear down, three green', done: () => a.gearDown && a.gearPos > 0.95, bar: () => a.gearPos },
+      flap6: { title: 'Flaps 3', why: 'Below 200 knots. Press V three times.', keys: [['V', 'flaps']], ok: 'Flaps 3 set', done: () => a.flapIdx >= 3, bar: () => a.flapIdx / 3 },
+      final6: { title: 'Aim for the numbers', why: 'Trade height for speed. Hold 145 knots.', keys: [['W S', 'nose'], ['A D', 'bank'], ['B', 'air brakes']], done: () => a.agl < 11 && near(2600)(), bar: () => 1 - (S_END - ap.s) / 4500 },
+      flare6: { title: 'Nose up, gently', why: 'You only get one.', keys: [['S', 'nose up']], done: () => a.onGround },
     };
-    const all = (...f: (() => Target)[]) => () => f.map(q => q());
-    const radio = (id: string, phase: string, from: string, text: string, back: string, when?: () => boolean): Step => ({ id, phase, title: 'Answer the radio', why: `${from} is waiting for your read-back.`, keys: [['Enter', 'Read back']], when, done: () => this.acked, radio: { from, text, back } });
-    const near = (d: number) => () => S_END - ap.s < d;
-    return [
-      { id: 'start', phase: 'Preflight', title: 'Start both engines', why: 'The starters spin the fans; they settle near 24% N1 at idle.', keys: [['I', 'Engine start']], say: 'Cabin is secure and everyone is seated, Captain. Let’s start both engines.', done: () => a.running, targets: () => [0, 1].map(e => ({ label: `Engine ${e + 1}`, now: `${Math.round(a.n1[e] * 100)}%`, goal: '24% N1', ok: a.n1[e] > 0.22 })) },
-      radio('clr', 'Preflight', 'Mumbai Ground', 'Jazz 427, Mumbai Ground, good afternoon. Cleared to Goa, runway 27, climb 6,000 feet, squawk 4271.', 'Cleared to Goa, runway 27, climb 6,000, squawk 4271. Jazz 427.'),
-      { id: 'flaps', phase: 'Preflight', title: 'Set flaps 2', why: 'Flaps curve the wing so it lifts at a lower speed. Two notches for takeoff.', keys: [['V', 'Flaps down'], ['X', 'Flaps up']], say: 'Flaps two for takeoff, please.', done: () => a.flapIdx === 2, targets: all(T.flap(2)) },
-      { id: 'lights', phase: 'Preflight', title: 'Exterior lights on', why: 'Landing lights and strobes go on before you enter a live runway.', keys: [['L', 'Lights']], done: () => a.lights, say: 'Lights on, and we’re ready.' },
-      radio('cto', 'Preflight', 'Mumbai Tower', 'Jazz 427, wind 270 degrees 5 knots, runway 27, cleared for takeoff.', 'Runway 27, cleared for takeoff. Jazz 427.'),
-      { id: 'park', phase: 'Takeoff', title: 'Release the parking brake', why: 'Nothing moves until this is off.', keys: [['P', 'Parking brake']], done: () => !a.parking },
-      { id: 'power', phase: 'Takeoff', title: 'Full power', why: 'Hold until the levers reach the stop. The engines take a few seconds to spool.', keys: [['R', 'Hold for thrust']], say: 'Your aircraft. Set takeoff thrust.', done: () => a.throttle > 0.93, targets: all(T.thr(0.93, 1, '100%')) },
-      { id: 'roll', phase: 'Takeoff', title: 'Keep the nose on the centreline', why: `Small taps left and right. At ${VR} knots you will raise the nose.`, keys: [['A', 'Left'], ['D', 'Right']], done: () => kt() >= VR - 2, targets: all(T.spd(() => VR, 3), () => ({ label: 'Centreline', now: `${Math.abs(toRunway({ cx: 0, cz: 0, heading: 270 } as never, a.pos.x, a.pos.z).across).toFixed(0)} m off`, goal: 'under 5 m', ok: Math.abs(a.pos.z) < 5 })) },
-      { id: 'rotate', phase: 'Takeoff', title: 'Rotate: raise the nose', why: 'Hold back gently to about 10 degrees, then let go. She holds what you set.', keys: [['S', 'Hold, nose up']], done: () => !a.onGround && a.agl > 6, targets: all(T.nose(8, 12), T.spd(() => V2, 14)) },
-      { id: 'gearup', phase: 'Takeoff', title: 'Gear up', why: 'We are climbing. Wheels are pure drag now.', keys: [['G', 'Landing gear']], say: 'Positive climb.', done: () => !a.gearDown, targets: all(T.gear(false), T.nose(8, 12)) },
-      { id: 'climb1', phase: 'Climb', title: 'Climb through the gates', why: 'Steer the white marker onto the amber ring. Pull thrust back to about 85%.', keys: [['W S', 'Nose'], ['A D', 'Bank'], ['R F', 'Thrust']], done: () => ft() > 1500, targets: all(T.spd(() => spdAt(ap.s), 18), T.nose(7, 12)) },
-      radio('dep', 'Climb', 'Mumbai Departure', 'Jazz 427, radar contact. Turn left on course, climb and maintain 6,000 feet.', 'Left on course, climbing 6,000. Jazz 427.'),
-      { id: 'f1', phase: 'Climb', title: 'Flaps 1', why: 'Speed is building. Retract in stages so the wing never runs out of lift.', keys: [['X', 'Flaps up']], when: () => kt() > 172, done: () => a.flapIdx <= 1, targets: all(T.flap(1), T.spd(() => spdAt(ap.s), 20)) },
-      { id: 'f0', phase: 'Climb', title: 'Flaps up, clean wing', why: 'Above 200 knots the clean wing carries us on its own.', keys: [['X', 'Flaps up']], when: () => kt() > 198, done: () => a.flapIdx === 0, targets: all(T.flap(0), T.spd(() => spdAt(ap.s), 20)) },
-      { id: 'apon', phase: 'Climb', title: 'Autopilot, if you like', why: 'It flies the route and the speed. Keep hand-flying if you are enjoying it.', keys: [['Z', 'Autopilot']], when: () => ft() > 2800, say: 'Clean and climbing nicely. Autopilot is there if you want a break.', done: () => ap.on || this.stepT > 16 || ap.s > 24000, targets: all(T.spd(() => spdAt(ap.s), 15), T.alt(() => altAt(ap.s))) },
-      { id: 'toc', phase: 'Climb', title: `Climb to ${CRUISE_FT.toLocaleString('en-IN')} feet`, why: 'Through the cloud layer and into clear air. Speed stays at 250 below 10,000 feet.', keys: [['C', 'Camera']], done: () => ft() > CRUISE_FT - 250 || ap.s > 30000, targets: all(T.alt(() => altAt(ap.s)), T.spd(() => spdAt(ap.s), 15)) },
-      { id: 'cruise', phase: 'Cruise', title: 'Level at cruise', why: 'Look around: 4 visits the cabin, 3 is a window seat. The Konkan coast is on the left.', keys: [['N', 'Speed up time'], ['J', 'Skip to approach']], say: 'Cruise altitude. Seat belt sign is off. That’s the Konkan coast on the left.', enter: () => this.snd.chime(), done: () => ap.s > S_TOD - 2600, targets: all(T.alt(() => CRUISE_FT), T.spd(() => 250, 15)) },
-      radio('des', 'Descent', 'Goa Approach', 'Jazz 427, Goa Approach, good evening. Descend 2,600 feet, expect ILS runway 08.', 'Descend 2,600, expecting runway 08. Jazz 427.'),
-      { id: 'descend', phase: 'Descent', title: 'Start down', why: 'Thrust back to about 20%, nose just above the horizon. Lose 1,000 feet a minute.', keys: [['F', 'Less thrust'], ['W', 'Nose down']], when: () => ap.s > S_TOD - 400, say: 'Top of descent. Ease the power back.', done: near(24500), targets: all(T.alt(() => altAt(ap.s)), T.spd(() => spdAt(ap.s), 15), T.vs(-1050)) },
-      { id: 'df1', phase: 'Descent', title: 'Flaps 1', why: 'First notch below 230 knots. It adds drag so we can slow down.', keys: [['V', 'Flaps down']], when: () => kt() < 228, say: 'Below two thirty. Flaps one.', done: () => a.flapIdx >= 1, targets: all(T.flap(1), T.spd(() => spdAt(ap.s), 15)) },
-      radio('ils', 'Approach', 'Goa Approach', 'Jazz 427, turn left heading 080, cleared ILS runway 08. Contact Tower when established.', 'Left 080, cleared ILS 08. Jazz 427.', near(21500)),
-      { id: 'df2', phase: 'Approach', title: 'Flaps 2, slow to 180', why: 'Level at 2,600 feet and turn left. The runway will slide into the windscreen.', keys: [['V', 'Flaps down'], ['A', 'Bank left']], when: () => kt() < 213 && near(19500)(), done: () => a.flapIdx >= 2, targets: all(T.flap(2), T.spd(() => spdAt(ap.s), 14), T.alt(() => altAt(ap.s))) },
-      { id: 'gear', phase: 'Approach', title: 'Gear down', why: 'Three green lights means three wheels locked. The drag also helps us slow.', keys: [['G', 'Landing gear']], when: near(13600), say: 'Glideslope alive. Gear down.', done: () => a.gearDown, targets: all(T.gear(true), T.spd(() => spdAt(ap.s), 14)) },
-      { id: 'full', phase: 'Approach', title: 'Flaps, stage by stage, to full', why: 'Under 200 for 3, under 180 for 5, under 165 for full.', keys: [['V', 'Flaps down']], when: near(12600), say: 'Gear is down, three green. Keep the flaps coming.', done: () => a.flapIdx === 5, targets: () => [{ label: 'Flaps', now: FLAPS[a.flapIdx].name, goal: a.flapIdx < 5 && kt() > FLAPS[a.flapIdx + 1].vfe ? `Below ${FLAPS[a.flapIdx + 1].vfe} kt first` : FLAPS[Math.min(5, a.flapIdx + 1)].name, ok: a.flapIdx === 5 }, T.spd(() => spdAt(ap.s), 12)(), T.alt(() => altAt(ap.s), 120)()] },
-      { id: 'arm', phase: 'Approach', title: 'Arm the spoilers', why: 'They pop up at touchdown, press the jet onto its wheels and start the autobrake.', keys: [['B', 'Spoilers']], done: () => a.spoilerArmed, targets: () => [{ label: 'Spoilers', now: a.spoilerArmed ? 'Armed' : 'Stowed', goal: 'Armed', ok: a.spoilerArmed }] },
-      radio('ctl', 'Landing', 'Goa Tower', 'Jazz 427, Goa Tower. Wind 080 degrees 4 knots, runway 08, cleared to land.', 'Cleared to land runway 08. Jazz 427.', near(8800)),
-      { id: 'hands', phase: 'Landing', title: 'Take control', why: 'The autopilot does not land. Switch it off and fly the gates down.', keys: [['Z', 'Autopilot off']], done: () => !ap.on, say: 'Landing checklist complete. She’s all yours, Captain.' },
-      { id: 'final', phase: 'Landing', title: 'Fly the gates to the runway', why: 'Two white and two red lights beside the runway: you are on the slope. More red, too low.', keys: [['W S', 'Nose'], ['A D', 'Bank'], ['R F', 'Thrust']], done: () => a.agl < 14 && near(1700)(), targets: all(T.spd(() => VAPP, 8), T.vs(-720), T.alt(() => altAt(ap.s), 70)) },
-      { id: 'flare', phase: 'Landing', title: 'Thrust idle, raise the nose a little', why: 'Two or three degrees. Let her settle; do not push.', keys: [['F', 'Thrust idle'], ['S', 'Gently, nose up']], done: () => a.onGround, targets: all(T.nose(2, 5), T.thr(0, 0.06, 'Idle')) },
-      { id: 'stop', phase: 'Landing', title: 'Reverse and brake', why: 'Keep her straight until we stop.', keys: [['F', 'Hold, reverse'], ['Space', 'Brakes'], ['A D', 'Steer']], done: () => a.onGround && a.gs < 1.6, targets: all(T.spd(() => 0, 5)) },
-    ];
   }
 
-  card(): Card {
-    const s = this.step; if (!s) return { phase: 'Landing', title: 'Welcome to Goa', why: '', keys: [], targets: [] };
-    if (this.waiting) { const k = this.a.ias / KT, ft = this.a.pos.y / FT, S = spdAt(this.ap.s), A = altAt(this.ap.s); const slow = k < S - 12, fast = k > S + 12; return { phase: s.phase, title: this.ap.on ? 'On course' : slow ? 'A little more speed' : fast ? 'Ease the speed back' : 'Hold it there', why: this.ap.on ? 'Autopilot has the route. Watch the numbers.' : 'Follow the amber ring. Next task coming up.', keys: this.ap.on ? [] : [['R F', 'Thrust'], ['W S', 'Nose']], targets: [{ label: 'Speed', now: `${Math.round(k)}`, goal: `${Math.round(S)} kt`, ok: !slow && !fast }, { label: 'Altitude', now: `${Math.round(ft / 10) * 10}`, goal: `${(Math.round(A / 50) * 50).toLocaleString('en-IN')} ft`, ok: Math.abs(ft - A) < 220 }] }; }
-    return { phase: s.phase, title: s.title, why: s.why, keys: s.keys ?? [], targets: s.targets?.() ?? [] };
+  card(): Card | null {
+    const s = this.step; if (!s) return null; const a = this.a;
+    if (this.shear > 0 && this.shear < 3) return { title: 'Wind shear: climb away', why: 'Full thrust, nose up, hold it.', keys: [['R', 'full thrust'], ['S', 'nose up']], progress: clamp((a.vs + 6) / 12, 0, 1), urgent: true };
+    if (this.waiting) return { title: this.id === 'relight' ? 'Cruise down towards Goa' : 'Stay on the ring', why: 'Next task coming up.', keys: [], progress: null, urgent: false };
+    const st = this.id === 'stop' && this.level.fail === 'both' ? s.keys!.slice(1) : s.keys ?? [];
+    return { title: s.title, why: s.why, keys: st, progress: s.bar ? clamp(s.bar(), 0, 1) : null, urgent: !!s.urgent };
   }
 
   update(dt: number) {
-    const a = this.a, ap = this.ap; this.t += dt; if (this.done || a.crashed) { this.warning = ''; return; }
+    const a = this.a; this.t += dt; if (this.done || a.crashed) { this.warning = ''; this.danger = 0; return; }
+    this.scenario(dt);
     const s = this.step;
     if (s) {
       if (!this.started) {
         this.waiting = !(s.when?.() ?? true);
-        // a step that is already satisfied needs no words
-        if (!s.radio && s.done() && s.id !== 'stop') this.next();
-        else if (!this.waiting) { this.started = true; this.stepT = 0; s.enter?.(); if (s.say) this.fo(s.say); if (s.radio) { this.acked = false; this.pending = { back: s.radio.back, t: 0 }; this.talk(s.radio.from, s.radio.text, 'atc'); } }
-      } else { this.stepT += dt; if (this.pending && (this.pending.t += dt) > 15) { this.ack(); } if (s.done()) { this.snd.ui(); this.next(); } }
+        if (s.done() && !['stop', 'flare', 'flare6'].includes(this.id)) this.next();   // already satisfied: no words needed
+        else if (!this.waiting) { this.started = true; this.stepT = 0; s.enter?.(); if (s.radio && this.once('r' + this.leg + this.id)) this.talk(s.radio[0], s.radio[1], 'atc'); else if (s.say && this.once('s' + this.leg + this.id)) this.fo(s.say); }
+      } else { this.stepT += dt; if (s.done()) { if (s.ok) this.feed('good', s.ok); this.snd.ui(); this.next(); } }
       if (!this.step) this.done = true;
     }
     this.callouts(); this.warnings(dt);
-    // passengers
-    const jerk = Math.max(0, Math.abs(a.nz - 1) - 0.34), bank = Math.max(0, Math.abs(a.phi / DEG) - 31); if (!a.onGround) this.comfort = clamp(this.comfort - (jerk * 5 + bank * 0.25) * dt, 0, 100); this.maxBank = Math.max(this.maxBank, Math.abs(a.phi / DEG));
+    const jerk = Math.max(0, Math.abs(a.nz - 1) - 0.4), bank = Math.max(0, Math.abs(a.phi / DEG) - 32); if (!a.onGround) this.comfort = clamp(this.comfort - (jerk * 5 + bank * 0.25) * dt, 0, 100);
+    // sailed past the runway: come round again
+    if (!a.onGround && this.ap.dist < 40 && toRunway(DEST, a.pos.x, a.pos.z).along > DEST.length / 2 - 700 && this.level.fail !== 'both' && this.leg === this.level.legs.length - 1 && this.level.legs[this.leg].route !== 'dep') this.again = true;
   }
   private next() { this.i++; this.started = false; this.waiting = false; }
 
+  /** Failures and weather that act on the jet. */
+  private scenario(dt: number) {
+    const a = this.a, L = this.level, k = a.ias / KT, d = S_END - this.ap.s; let extra = 0; a.downdraft = 0;
+    if (L.fail === 'right' && !a.failed[1] && (k > V1 + 5 && !a.onGround || a.agl > 6)) { a.failed[1] = true; this.snd.bang(); this.snd.alarm(); this.feed('bad', 'Right engine failed', 'Hold Q and lean left'); }
+    if (L.fail === 'both' && !a.failed[0] && this.t > 5) { a.failed = [true, true]; this.snd.bang(); this.snd.alarm(); this.feed('bad', 'Both engines stopped', 'Nose down, keep your speed'); this.talk('Maya', 'We have lost both engines! Mayday, mayday, Jazz 427.', 'fo'); }
+    if (L.shear) {
+      if (this.shear === 0 && d < 5600 && !a.onGround) { this.shear = 0.001; this.failT = 0; this.snd.alarm(); this.feed('bad', 'Wind shear', 'Full thrust, nose up'); this.talk('Aircraft', 'Wind shear. Wind shear.', 'gpws'); }
+      else if (this.shear > 0 && this.shear < 3) {
+        this.failT += dt; const p = smooth(0, 1.6, this.failT) * (1 - smooth(7, 12, this.failT)); a.downdraft = 6.5 * p; extra = -26 * p;
+        this.shear = clamp(this.failT / 12 * 3, 0.001, 3);
+        if (this.failT > 5 && a.vs > 2.5 && k > 125 && a.throttle > 0.8) { this.shear = 3; this.feed('good', 'You are out of it', 'Rejoin the ring, or press J to go around'); this.fo('Good flying. We are clear of it.'); }
+        else if (this.shear >= 3) this.feed('good', 'The wind is back', 'Rejoin the ring, or press J to go around');
+      }
+    }
+    setWind(L, a, this.t, extra);
+  }
+
   private callouts() {
     const a = this.a, k = a.ias / KT;
-    if (a.onGround && this.i < 12 && !a.touchdowns.length) { if (k > 80 && this.once('80')) this.fo('Eighty knots.'); if (k > V1 && this.once('v1')) this.fo('V one.'); if (k > VR - 2 && this.once('vr')) this.fo('Rotate.'); }
-    if (this.ap.s > 36000 && this.step?.id === 'cruise') { if (this.once('cruise1')) this.talk('Mumbai Control', 'Jazz 427, traffic two o’clock, opposite direction, 2,000 feet above. Contact Goa Approach shortly. Safe flight.', 'atc'); }
+    if (a.onGround && !a.touchdowns.length) { if (k > 80 && this.once('80')) this.fo('Eighty knots.'); if (k > V1 && this.once('v1')) this.fo('V one.'); if (k > VR - 2 && this.once('vr')) this.fo('Rotate.'); }
     const ag = a.agl / FT, was = this.lastAgl; this.lastAgl = ag;
-    if (!a.onGround && S_END - this.ap.s < 9000) for (const h of [1000, 500, 400, 300, 200, 100, 50, 40, 30, 20, 10]) if (was > h && ag <= h && this.once('h' + h)) this.talk('Aircraft', h === 1000 ? 'One thousand.' : h === 500 ? 'Five hundred.' : h % 100 === 0 ? ['One', 'Two', 'Three', 'Four'][h / 100 - 1] + ' hundred.' : h === 20 && a.throttle > 0.1 ? 'Retard, retard.' : ['Ten.', 'Twenty.', 'Thirty.', 'Forty.', 'Fifty.'][h / 10 - 1], 'gpws');
+    if (!a.onGround && S_END - this.ap.s < 9000) for (const h of [1000, 500, 400, 300, 200, 100, 50, 40, 30, 20, 10]) if (was > h && ag <= h && this.once('h' + h)) {
+      this.talk('Aircraft', h === 1000 ? 'One thousand.' : h === 500 ? 'Five hundred.' : h % 100 === 0 ? ['One', 'Two', 'Three', 'Four'][h / 100 - 1] + ' hundred.' : h === 20 && a.throttle > 0.1 ? 'Retard, retard.' : ['Ten.', 'Twenty.', 'Thirty.', 'Forty.', 'Fifty.'][h / 10 - 1], 'gpws');
+      if (h === 500 && this.level.wx.base < 900) this.fo('Lights in sight, straight ahead.');
+    }
   }
   private warnings(dt: number) {
-    const a = this.a, k = a.ias / KT, d = S_END - this.ap.s; let w = '', voice = '';
-    const vfe = FLAPS[a.flapIdx].vfe, vs = a.vs / FT * 60, ag = a.agl / FT; const loc = toRunway(GOA, a.pos.x, a.pos.z), over = Math.abs(loc.across) < 200 && Math.abs(loc.along) < GOA.length / 2 + 1500;
-    if (!a.onGround && a.airborneFor > 6) {
-      if (a.stall) { w = 'Stall: nose down, add power'; voice = 'Stall. Stall.'; }
-      else if (ag < 1400 && vs < -1900) { w = 'Sink rate: pull up'; voice = 'Sink rate. Pull up.'; }
-      else if (ag < 180 && !over && d > 2500 && (vs < -100 || a.airborneFor > 60)) { w = 'Too low: climb'; voice = 'Terrain. Pull up.'; }
-      else if (Math.abs(a.phi / DEG) > 38) { w = 'Bank angle: roll level'; voice = 'Bank angle.'; }
-      else if (ag < 750 && a.gearPos < 0.9 && d < 9000) { w = 'Gear is not down'; voice = 'Too low. Gear.'; }
-      else if (k > vfe + 6) { w = a.flapIdx ? `Too fast for flaps ${FLAPS[a.flapIdx].name}: limit ${vfe} kt` : 'Overspeed: reduce thrust'; }
-      else if (k < VAPP - 14 && ag > 30) { w = 'Speed low: add thrust'; voice = 'Airspeed low.'; }
-      else if (d < 7000 && d > 1500 && a.pos.y / FT < altAt(this.ap.s) - 170) { w = 'Below the glideslope'; voice = 'Glideslope.'; }
-      else if (Math.abs(this.ap.xte) > 3500) w = 'Off course: follow the amber line on the map';
-      else if (d < -600 && ag > 150 && this.step?.id !== 'stop') w = 'Runway missed: press J to try the approach again';
+    const a = this.a, k = a.ias / KT, d = S_END - this.ap.s; let w = '', fix = '', voice = '', red = 1;
+    const F = FLAPS[a.flapIdx], vs = a.vs / FT * 60, ag = a.agl / FT; const loc = toRunway(DEST, a.pos.x, a.pos.z), over = Math.abs(loc.across) < 200 && Math.abs(loc.along) < DEST.length / 2 + 1500, dead = a.failed[0] && a.failed[1];
+    if (!a.onGround && a.airborneFor > 5) {
+      if (a.stall) { w = 'Stall'; fix = dead ? 'Nose down with W' : 'Nose down with W, full thrust with R'; voice = 'Stall. Stall.'; }
+      else if (ag < 1200 && vs < (dead ? -2700 : -2000) && ag > 40) { w = 'Falling too fast'; fix = 'Pull up with S'; voice = 'Sink rate. Pull up.'; }
+      else if (ag < 180 && !over && d > 2500 && a.airborneFor > 12 && (vs < -100 || a.airborneFor > 60)) { w = 'Too low'; fix = dead ? 'Ease the nose up' : 'Climb: S and R'; voice = 'Terrain. Pull up.'; }
+      else if (Math.abs(a.phi / DEG) > 37) { w = 'Banked too far'; fix = `Roll level with ${a.phi > 0 ? 'A' : 'D'}`; voice = 'Bank angle.'; }
+      else if (ag < 700 && a.gearPos < 0.9 && d < 6500 && !(dead && ag > 450)) { w = 'Wheels are up'; fix = 'Press G now'; voice = 'Too low. Gear.'; }
+      else if (k > F.vfe + 6) { w = `Too fast for flaps ${flapName(a.flapIdx)}`; fix = `Slow below ${F.vfe}: hold F`; red = 0.6; }
+      else if (k < Math.max(a.stallSpeed * 1.13, a.flapIdx >= 4 ? 118 : 0) && ag > 30) { w = 'Too slow'; fix = dead ? 'Nose down with W' : 'Add thrust with R'; voice = 'Airspeed low.'; }
+      else if (d < 7000 && d > 1500 && a.pos.y / FT < altAt(this.ap.s) - (dead ? 500 : 190)) { w = 'Below the path'; fix = dead ? 'Ease the nose up' : 'Nose up, add thrust'; voice = 'Glideslope.'; red = 0.6; }
+      else if (d < 6000 && d > 900 && a.pos.y / FT > altAt(this.ap.s) + (dead ? 700 : 320)) { w = 'Too high'; fix = dead ? 'Air brakes with B' : 'Less thrust, nose down. J to go around'; red = 0; }
+      else if (Math.abs(this.ap.xte) > 1500) { w = 'Off course'; fix = 'Turn back to the amber ring'; red = 0.4; }
     }
-    this.warning = w; this.warnT.x = (this.warnT.x ?? 0) - dt; if (voice && this.warnT.x <= 0) { this.warnT.x = 3.4; this.snd.warn(); this.talk('Aircraft', voice, 'gpws'); }
+    if (w) this.overT += dt; else this.overT = 0;
+    const show = this.overT > 0.35; this.warning = show ? `${w}|${fix}` : ''; this.danger = show ? red : this.shear > 0 && this.shear < 3 ? 0.9 : 0;
+    this.warnT -= dt; if (show && voice && this.warnT <= 0) { this.warnT = 3.4; this.snd.warn(); this.talk('Aircraft', voice, 'gpws'); }
+  }
+  /** Player pressed the restart button with both engines dead. */
+  relight() { if (!(this.a.failed[0] && this.a.failed[1]) || !this.once('relit')) return false; this.oops('No restart', 'Glide it is. Nose down, hold 215 knots'); this.fo('Nothing. We are a glider. Goa is straight ahead.'); return true; }
+  /** Is this lever safe to move right now? Explains itself when it is not. */
+  mayFlap(dir: 1 | -1) {
+    const a = this.a, k = a.ias / KT, n = a.flapIdx + dir; if (n < 0 || n > 5) return false;
+    if (dir > 0 && !a.onGround && k > FLAPS[n].vfe + 3) { this.oops(`Too fast for flaps ${flapName(n)}`, a.failed[0] ? `Slow below ${FLAPS[n].vfe}: nose up a little` : `Slow below ${FLAPS[n].vfe}: hold F`, 1.5); return false; }
+    if (dir > 0 && a.onGround && n > 2 && !a.touchdowns.length) { this.oops('Flaps 2 is enough', 'More would slow the take-off', 1.5); return false; }
+    if (dir < 0 && !a.onGround) { const need = [150, 128, 118, 112, 108][n] + 14; if (k < need) { this.oops('Too slow to raise the flaps', `Wait for ${need} knots`, 1.5); return false; } }
+    if (dir < 0 && a.onGround && a.gs > 20) return false;
+    return true;
+  }
+  mayGear() {
+    const a = this.a; if (a.onGround) { this.oops('Not on the ground', 'Wheels come up once you are flying', 1.5); return false; }
+    if (!a.gearDown && a.ias / KT > 250) { this.oops('Too fast for the wheels', 'Slow below 250: hold F', 1.5); return false; } return true;
   }
 }
+export { V2 };

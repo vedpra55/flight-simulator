@@ -1,5 +1,5 @@
 import { Aircraft } from './aircraft';
-import { DEG, FT, GOA, KT, S_END, altAt, project, spdAt } from './layout';
+import { DEG, DEST, FT, KT, S_END, altAt, project, spdAt } from './layout';
 import { clamp, lerp } from './terrain';
 
 /** Route-following autopilot + autothrottle. Flies LNAV/VNAV and the ILS down to `minimums`; the landing is the pilot's. */
@@ -19,6 +19,7 @@ export class Autopilot {
   get targetAlt() { return altAt(this.s) * FT; }
 
   engage(a: Aircraft) { this.on = true; this.athr = true; this.integ = a.throttle; }
+  hold(a: Aircraft) { this.integ = a.throttle; }
   disengage(a: Aircraft) { this.on = false; a.ap = null; a.phiHold = a.phi; a.gammaHold = a.gamma; }
 
   /** Guidance shared by the autopilot and the flight director. */
@@ -45,7 +46,7 @@ export class Autopilot {
     this.track(a);
     if (this.on) {
       const g = this.guidance(a);
-      if (this.autoland && a.pos.y - GOA.elev < 20 && this.dist < 1500) {
+      if (this.autoland && a.pos.y - DEST.elev < 20 && this.dist < 1500) {
         g.gamma = lerp(-1.3 * DEG, -3 * DEG, clamp((a.agl - 1) / 10, 0, 1));
         if (a.agl < 7) { a.throttle = 0; this.athr = false; }
         g.bank = clamp(g.bank, -3 * DEG, 3 * DEG);
