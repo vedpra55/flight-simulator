@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Goa Bound</title>
+<meta name="claude:search" content="Goa Bound is a playable 3D flight simulator in the browser. You captain a Jazz Airlines jet from Mumbai to Goa with a talking first officer, tower radio, takeoff, cruise and a hand-flown landing. Bright low-poly coast, sunset sky, cockpit, cabin and chase cameras. Flight sim, plane game, landing game." />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="sym"></canvas>
+<div id="bars"><i></i><i></i></div>
+
+<div id="hud" hidden>
+  <section id="card" aria-live="polite"><p class="ph"></p><h2></h2><p class="why"></p><div class="tg"></div><div class="keys"></div></section>
+  <div id="nav"><b id="hdg">270°</b><span id="next"></span></div>
+  <div id="spd" class="num"><b>0</b><span>knots</span><em></em></div>
+  <div id="alt" class="num"><b>0</b><span>feet</span><em></em></div>
+  <div id="mapw"><canvas id="map" width="440" height="300"></canvas><div class="bar" title="Route flown"><i id="prog"></i></div><div class="bar b2" title="Passenger comfort"><i id="comf"></i></div></div>
+  <div id="sys"></div>
+  <div id="warn" role="alert"></div>
+  <div id="subs"></div>
+  <div id="touch">
+    <div id="stick"><i></i></div><div id="thr"><i></i><span>Thrust</span></div>
+    <div id="tb"></div>
+  </div>
+  <button id="menuBtn" aria-label="Pause">II</button>
+</div>
+
+<div id="load"><p id="loadT">Building the Konkan coast</p><div class="bar"><i id="loadB"></i></div></div>
+
+<main id="menu" class="screen" hidden>
+  <div class="mark">Jazz Airlines <b>427</b></div>
+  <h1>Goa<br>Bound</h1>
+  <p class="lead">You are the captain. 96 seats, one clear afternoon, Mumbai to Goa.</p>
+  <div class="acts"><button class="go" data-do="start">Start the flight</button><button data-do="approach">Practise the landing</button><button data-do="controls">Controls</button><button data-do="settings">Settings</button></div>
+  <p class="foot">About 12 minutes. Best with sound and a keyboard; gamepad and touch work too.</p>
+</main>
+
+<div id="pause" class="screen" hidden><h1 class="sm">Paused</h1><div class="acts"><button class="go" data-do="resume">Resume</button><button data-do="controls">Controls</button><button data-do="settings">Settings</button><button data-do="menu">Quit to menu</button></div></div>
+
+<div id="controls" class="screen sheet" hidden><h1 class="sm">Controls</h1><div class="cols" id="keylist"></div><div class="acts"><button class="go" data-do="back">Done</button></div></div>
+
+<div id="settings" class="screen sheet" hidden><h1 class="sm">Settings</h1>
+  <div class="opts">
+    <label>Volume<input type="range" id="oVol" min="0" max="1" step="0.05"></label>
+    <label>Spoken voices<input type="checkbox" id="oVoice"></label>
+    <label>Flight-path gates<input type="checkbox" id="oGates"></label>
+    <label>Invert pitch (up arrow raises the nose)<input type="checkbox" id="oInv"></label>
+    <label>Graphics<select id="oQ"><option value="low">Fast</option><option value="med">Balanced</option><option value="high">Beautiful</option></select></label>
+  </div><div class="acts"><button class="go" data-do="back">Done</button></div></div>
+
+<div id="end" class="screen" hidden><p class="mark" id="eMark"></p><h1 id="eTitle"></h1><p class="lead" id="eLead"></p><dl id="eStats"></dl><div class="acts" id="eActs"></div></div>
+<div id="fade"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
