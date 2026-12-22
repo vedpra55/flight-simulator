@@ -11,7 +11,9 @@ A 3D flight simulator in Three.js. You are the captain of Jazz Airlines 427, an 
 | 5 Night storm | Lightning, and the wind can drop out from under you. |
 | 6 No engines | Both stop over the sea. Glide to Goa. |
 
-A safe landing unlocks the next level and earns up to three stars. After a crash you can carry on from the last checkpoint.
+A safe landing unlocks the next level and earns up to three stars. You get three tries at each landing. If one fails, the jet lines up again a few kilometres out. On the second try Maya, your first officer, holds the speed for you. On the third she steadies the jet with you too. A crash before the approach goes back to the last checkpoint.
+
+While you land, Maya talks you down with one short instruction at a time, such as "Nose up a little" or "Less thrust". You can switch this off in Settings under "Landing help from Maya".
 
 ## Run it
 
@@ -57,7 +59,7 @@ The distances are compressed and both airports are simplified. It is a game, not
 npm test
 ```
 
-`npm test` flies every level without graphics, once well and once badly. After a build, `node tests/play.mjs 1 good` or `node tests/play.mjs 1 bad` plays a level in the real game with key presses only, and `node tests/shots.mjs <folder> <names>` takes screenshots.
+`npm test` flies every level without graphics, once well, once badly and once doing only what Maya says. After a build, `node tests/play.mjs 1 good` `node tests/play.mjs 1 bad` or `node tests/play.mjs 1 lose` (fails all three landings) plays a level in the real game with key presses only, and `node tests/shots.mjs <folder> <names>` takes screenshots.
 
 ## Credits
 

@@ -23,6 +23,8 @@ export interface Level {
 const wx = (o: Partial<Weather>): Weather => ({ time: 0.1, night: 0, cover: 0.25, base: 4000, vis: 38000, rain: 0, storm: false, wet: 0, from: 270, kt: 4, gust: 1, turb: 0.05, grip: 1, ...o });
 const LAND = ['gear', 'flap5', 'full', 'arm', 'final', 'flare', 'stop'];
 
+/** Landings you may attempt before the flight is over. */
+export const TRIES = 3;
 export const LEVELS: Level[] = [
   {
     n: 1, id: 'first', name: 'First flight', from: 'Mumbai', to: 'Goa', icon: 'sun', help: 3, minutes: '5 min', fail: null,
@@ -32,7 +34,7 @@ export const LEVELS: Level[] = [
   },
   {
     n: 2, id: 'monsoon', name: 'Monsoon', from: 'Offshore', to: 'Goa', icon: 'rain', help: 3, minutes: '4 min', fail: null,
-    line: 'Heavy rain. The runway shows up late.', brief: 'Cloud sits 600 feet above Goa and the runway is soaked. You will fly the approach on the gates alone until the lights come through.',
+    line: 'Heavy rain. The runway shows up late.', brief: 'Cloud sits 600 feet above Goa and the runway is soaked. You will fly the approach on the ring alone until the lights come through.',
     tips: ['Trust the ring inside the cloud', 'Land firmly, early, and on the centreline', 'Brakes are weak on water: hold reverse as well'],
     wx: wx({ time: 0.35, cover: 1, base: 650, vis: 3600, rain: 0.85, wet: 1, from: 60, kt: 12, gust: 5, turb: 0.28, grip: 0.42 }), legs: [{ route: 'goa', at: 'air', flap: 2, kt: 185, steps: ['line', ...LAND] }],
   },
@@ -74,11 +76,11 @@ export function startLeg(L: Level, k: number, a: Aircraft, ap: Autopilot) {
   }
   a.grip = L.wx.grip; a.turb = L.wx.turb; a.gust = 0.25; ap.track(a);
 }
-/** Second go at the approach: already lined up, gear still to come. */
+/** Another go at the landing: already lined up, gear still to come. */
 export function startAgain(L: Level, k: number, a: Aircraft, ap: Autopilot) {
-  const g = L.legs[k]; setRoute(g.route); ap.on = ap.athr = false; const want = Math.max(300, S_END - 9300); ap.idx = PATH.findIndex(p => p.s > want); const p = PATH[ap.idx], one = L.fail === 'right';
-  a.resetAir(p.x, p.z, altAt(p.s) + 9, Math.atan2(p.tx, -p.tz) / DEG, one ? 150 : 175, 0, 2, false); if (one) { a.failed = [false, true]; a.n1 = [0.9, 0.1]; a.throttle = 0.9; } else { a.throttle = 0.5; a.n1 = [0.62, 0.62]; }
-  setWind(L, a, 0); a.vel.add(a.wind); a.grip = L.wx.grip; a.turb = L.wx.turb; a.gust = 0.25; ap.track(a); return g.steps.indexOf('gear');
+  const g = L.legs[k]; setRoute(g.route); ap.on = ap.athr = false; const want = Math.max(300, S_END - 9300); ap.idx = PATH.findIndex(p => p.s > want); const p = PATH[ap.idx], one = L.fail === 'right', none = L.fail === 'both';
+  a.resetAir(p.x, p.z, altAt(p.s) + 9, Math.atan2(p.tx, -p.tz) / DEG, one ? 150 : none ? spdAt(p.s) : 175, 0, none ? 0 : 2, false); if (none) { a.failed = [true, true]; a.n1 = [0.08, 0.08]; a.throttle = 0; } else if (one) { a.failed = [false, true]; a.n1 = [0.9, 0.1]; a.throttle = 0.9; } else { a.throttle = 0.5; a.n1 = [0.62, 0.62]; }
+  setWind(L, a, 0); a.vel.add(a.wind); a.grip = L.wx.grip; a.turb = L.wx.turb; a.gust = 0.25; ap.track(a); return g.steps.indexOf(none ? 'glide' : 'gear');
 }
 /** Wind direction and speed, wandering as gusts come and go. */
 export function setWind(L: Level, a: Aircraft, t: number, extra = 0) {

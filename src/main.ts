@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { Aircraft, CrashKind, Touchdown } from './sim/aircraft';
 import { Autopilot } from './sim/autopilot';
 import { DEG, DEST, FT, GOA, KT, MUMBAI, PATH, S_END, altAt, spdAt } from './sim/layout';
-import { LEVELS, loadSave, startAgain, startLeg, storeSave, unlocked } from './levels';
+import { LEVELS, loadSave, startAgain, startLeg, storeSave, unlocked, TRIES } from './levels';
 import { clamp, ground, lerp, smooth } from './sim/terrain';
 import { Environment } from './world/env';
 import { buildScenery, buildTerrain } from './world/land';
@@ -30,7 +30,7 @@ const CAMS: Cam[] = ['cockpit', 'chase', 'window', 'cabin', 'flyby'];
 type Mode = 'load' | 'menu' | 'brief' | 'intro' | 'cut' | 'fly' | 'crash' | 'end';
 
 const touch = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-hover: hover)').matches;
-const opt = { vol: 0.8, voice: true, gates: true, shake: true, inv: false, q: touch ? 'low' : 'med' };
+const opt = { vol: 0.8, voice: true, boxes: false, help: true, shake: true, inv: false, q: touch ? 'low' : 'med' };
 try { Object.assign(opt, JSON.parse(localStorage.getItem('goa-bound') ?? '{}')); } catch { /* private mode */ }
 const Q = { low: { r: 1, sh: 1024, dens: 0.55, ms: 2, cl: 0.6 }, med: { r: 1.5, sh: 2048, dens: 0.85, ms: 4, cl: 1 }, high: { r: 2, sh: 4096, dens: 1, ms: 4, cl: 1.25 } }[opt.q as 'low' | 'med' | 'high'] ?? { r: 1.5, sh: 2048, dens: 0.85, ms: 4, cl: 1 };
 
@@ -55,7 +55,7 @@ async function boot() {
   await step(78, 'Rolling out the jet'); const an = view.renderer.capabilities.getMaxAnisotropy(); ext = new Exterior(an); craft.add(ext.root);
   await step(86, 'Boarding passengers'); cabin = new Cabin(); deck = new Cockpit(); craft.add(cabin.root, deck.root);
   await step(93, 'Stirring up clouds'); clouds = new Clouds(scene, env, Q.cl); rain = new Rain(scene, Math.round(5200 * Q.cl)); fx = new Effects(scene); hud = new Hud();
-  dir = new Director(a, ap, snd, (w, t, k) => { if (mode !== 'menu') hud.subtitle(w, t, k); }, (k, t, d) => { hud.feed(k, t, d); if (k === 'good') snd.good(); else if (k === 'bad') snd.bad(); }); a.onTouch = touched; fx.showGates = opt.gates; ui();
+  dir = new Director(a, ap, snd, (w, t, k) => { if (mode !== 'menu') hud.subtitle(w, t, k); }, (k, t, d) => { hud.feed(k, t, d); if (k === 'good') snd.good(); else if (k === 'bad') snd.bad(); }); a.onTouch = touched; fx.showGates = opt.boxes; ui();
   view.resize(Math.min(devicePixelRatio, Q.r)); fx.resize(innerHeight * view.ratio); menu(); await step(100, 'Ready');
   addEventListener('resize', () => { view.resize(); fx.resize(innerHeight * view.ratio); });
   (window as any).game = { get dest() { return DEST; }, get end() { return S_END; }, a, ap, dir, env, cam, view, scene, path: PATH, alt: altAt, spd: spdAt, cam1: setCam, frame, input, open: openLevel, fly: startLevel, leg: startLegNow, LEVELS, get mode() { return mode; } };
@@ -66,7 +66,9 @@ async function boot() {
 const SCREENS = ['menu', 'levels', 'brief', 'pause', 'controls', 'settings', 'end'];
 const show = (id: string | null) => { for (const s of SCREENS) $('#' + s).hidden = s !== id; if (id) $('#' + id).scrollTop = 0; document.body.classList.toggle('ended', id === 'end'); if (id === 'end') document.body.classList.remove('cine'); };
 const L = () => LEVELS[lv];
-function common() { fx.clear(); snd.hush(); hud.clearSubs(); hud.clearFeed(); slow = 1; endT = 0; hit = shake = buff = 0; paused = false; craft.visible = true; view.grade.uniforms.uDead.value = 0; $('#cut').hidden = true; document.body.classList.remove('crash', 'cine'); snd.duck(false); }
+/** Which landing this is (1 to TRIES), and what went wrong with the last one. */
+let tryNo = 1, lesson = '';
+function common() { stuck = false; fx.clear(); snd.hush(); hud.clearSubs(); hud.clearFeed(); slow = 1; endT = 0; hit = shake = buff = 0; paused = false; craft.visible = true; view.grade.uniforms.uDead.value = 0; $('#cut').hidden = true; document.body.classList.remove('crash', 'cine'); snd.duck(false); }
 /** Sky, sea, rain and light for the current level. */
 function weather(k = leg) { const w = L().wx, t = L().legs[k].time; env.setWeather(t === undefined ? w : { ...w, time: t }); clouds.setWeather(w); }
 function menu() { mode = 'menu'; lv = 0; leg = 0; common(); startLeg(L(), 0, a, ap); dir.begin(L(), 0); a.lights = true; $('#hud').hidden = true; setCam('chase'); env.setWeather({ ...L().wx, time: 0.8 }); clouds.setWeather(L().wx); const n = next(); $('#mGo').textContent = save.stars[0] ? (save.stars.every(x => x) ? 'Fly again' : 'Continue') : 'Fly'; $('#mGo').title = LEVELS[n].name; show('menu'); snd.music(true); }
@@ -85,7 +87,7 @@ function openLevel(i: number) {
   $('#bTips').innerHTML = l.tips.map(t => `<li>${words(t)}</li>`).join(''); show('brief'); snd.music(true, 0.2);
 }
 function place() { startLeg(L(), leg, a, ap); dir.begin(L(), leg); if (!a.onGround) ap.engage(a); }
-function startLevel() { leg = 0; check = null; apT = 0; if (lv === 0) { intro(); return; } startLegNow(0); }
+function startLevel() { leg = 0; tryNo = 1; hud.fresh(); check = null; apT = 0; if (lv === 0) { intro(); return; } startLegNow(0); }
 function intro() { mode = 'intro'; common(); startLeg(L(), 0, a, ap); dir.begin(L(), 0); weather(0); show(null); $('#hud').hidden = false; introT = 0; document.body.classList.add('cine'); snd.music(true, 0.26); setCam('cabin'); }
 function introShots(dt: number) {
   const p = introT; introT += dt; const at = (t: number) => p <= t && introT > t;
@@ -93,13 +95,13 @@ function introShots(dt: number) {
   if (at(5.2)) setCam('chase'); if (at(10.5)) startLegNow(0);
 }
 function startLegNow(k: number) {
-  leg = k; mode = 'fly'; common(); startLeg(L(), k, a, ap); dir.begin(L(), k); weather(k); fx.layout(); show(null); $('#hud').hidden = false; snd.music(false); setCam(cockpitCam === 'window' || cockpitCam === 'cabin' || cockpitCam === 'flyby' ? 'cockpit' : cockpitCam); velWas.copy(a.vel); input.pitch = input.roll = 0; gateSync(); mark(k ? 'Approach' : 'Start', true);
+  leg = k; if (!k) tryNo = 1; mode = 'fly'; common(); startLeg(L(), k, a, ap); dir.begin(L(), k); weather(k); fx.layout(); show(null); $('#hud').hidden = false; snd.music(false); setCam(cockpitCam === 'window' || cockpitCam === 'cabin' || cockpitCam === 'flyby' ? 'cockpit' : cockpitCam); velWas.copy(a.vel); input.pitch = input.roll = 0; gateSync(); mark(k ? 'Approach' : 'Start', true);
 }
 const gateSync = () => { gateIdx = fx.gateS.findIndex(s => s > ap.s); if (gateIdx < 0) gateIdx = fx.gateS.length; };
 /** Remember this moment, so a mistake costs seconds and not the whole flight. */
 function mark(name: string, silent = false) { check = { a: a.save(), d: dir.save(), s: [ap.idx, ap.s], name }; if (!silent) hud.saved(); }
 function reload() { if (!check) return startLegNow(leg); const c = check; black(() => { leg = c.d.leg; mode = 'fly'; common(); startLeg(L(), leg, a, ap); a.load(c.a); ap.idx = c.s[0]; ap.track(a); dir.load(c.d); weather(leg); fx.layout(); show(null); $('#hud').hidden = false; snd.music(false); setCam(cockpitCam); velWas.copy(a.vel); input.pitch = input.roll = 0; gateSync(); hud.feed('info', c.name, 'From the last checkpoint'); }); }
-function around() { if (dir.leg !== leg || goingRound) return; goingRound = true; black(() => { goingRound = false; common(); const i = startAgain(L(), leg, a, ap); dir.resume(i); velWas.copy(a.vel); input.pitch = input.roll = 0; gateSync(); mark('Second approach', true); setCam(cockpitCam); hud.feed('info', 'Going around', 'Set up for another try'); }); }
+function around() { if (dir.leg !== leg || goingRound) return; goingRound = true; black(() => { goingRound = false; common(); const i = startAgain(L(), leg, a, ap); dir.resume(i); if (helping() && !a.dead) { ap.engage(a); ap.on = false; } velWas.copy(a.vel); input.pitch = input.roll = 0; gateSync(); mark('Approach', true); setCam(cockpitCam); hud.feed('info', 'Going around', 'Set up for another try'); }); }
 let goingRound = false;
 const black = (f: () => void) => { document.body.classList.add('black'); setTimeout(() => { f(); document.body.classList.remove('black'); }, 520); };
 /** Level 1 jumps over the long cruise with one shot above the clouds. */
@@ -118,17 +120,35 @@ function crash() {
 function stats(rows: [string, string, string?][]) { $('#eStats').innerHTML = rows.map(([l, v, c]) => `<div class="${c ?? ''}"><dt>${l}</dt><dd>${v}</dd></div>`).join(''); }
 const acts = (l: [string, string][]) => ($('#eActs').innerHTML = l.map(([d, t], i) => `<button ${i ? '' : 'class="go"'} data-do="${d}">${t}</button>`).join(''));
 function crashScreen() {
-  let [t, w] = CAUSE[a.crashed!]; if (a.dead) w = 'You ran out of height. Keep the speed in the green band, and save the wheels, flaps and air brakes for late.'; else if (a.failed[1] && S_END - ap.s > 7000) w = 'One engine has little to spare. Keep full thrust, hold Q, and climb gently.'; else if (dir.shear > 0 && dir.shear < 3) w = 'The wind dropped out. Go to full thrust and raise the nose the moment the screen turns red.'; else if (a.stall || a.ias / KT < 115) w = 'The wing stopped lifting. When you see Stall, push the nose down with W and add full thrust with R.'; else if (a.crashed === 'water' && S_END - ap.s > 9000) w = 'You sank into the sea. Keep the marker inside the amber ring.'; $('#stars').innerHTML = ''; $('#eMark').innerHTML = `Level ${L().n} <b>${L().name}</b>`; $('#eTitle').textContent = t; $('#eLead').textContent = words(w);
-  stats([['Speed', `${Math.round(a.ias / KT)} <small>kt</small>`], ['Falling at', `${Math.max(0, Math.round(-a.vs / FT * 60))} <small>fpm</small>`]]); acts([['check', check && check.name !== 'Start' ? 'Retry from checkpoint' : 'Try again'], ['restart', 'Restart level'], ['levels', 'All levels']]); show('end'); snd.music(true, 0.12); mode = 'end';
+  let [t, w] = CAUSE[a.crashed!]; const again = dir.landing, left = TRIES - tryNo; if (a.dead) w = 'You ran out of height. Keep the speed in the green band, and save the wheels, flaps and air brakes for late.'; else if (a.failed[1] && S_END - ap.s > 7000) w = 'One engine has little to spare. Keep full thrust, hold Q, and climb gently.'; else if (dir.shear > 0 && dir.shear < 3) w = 'The wind dropped out. Go to full thrust and raise the nose the moment the screen turns red.'; else if (a.stall || a.ias / KT < 115) w = 'The wing stopped lifting. When you see Stall, push the nose down with W and add full thrust with R.'; else if (a.crashed === 'water' && S_END - ap.s > 9000) w = 'You sank into the sea. Keep the marker inside the amber ring.'; $('#stars').innerHTML = ''; $('#eMark').innerHTML = `Level ${L().n} <b>${again ? `Landing ${tryNo} of ${TRIES}` : L().name}</b>`; $('#eTitle').textContent = t; $('#eLead').textContent = words(w) + (again && !left ? ' That was your last try, so this one starts again from the top.' : '');
+  stats([['Speed', `${Math.round(a.ias / KT)} <small>kt</small>`], ['Falling at', `${Math.max(0, Math.round(-a.vs / FT * 60))} <small>fpm</small>`]]); acts(again ? (left ? [['again', left > 1 ? `Land again: ${left} tries left` : 'Land again: last try'], ['restart', 'Restart level'], ['levels', 'All levels']] : [['restart', 'Restart level'], ['levels', 'All levels']]) : [['check', check && check.name !== 'Start' ? 'Retry from checkpoint' : 'Try again'], ['restart', 'Restart level'], ['levels', 'All levels']]); show('end'); snd.music(true, 0.12); mode = 'end';
 }
+/** What Maya says as you line up again, from how the last landing went wrong. */
+const LESSON: Record<CrashKind | 'long', string> = {
+  hard: 'We came down too fast. Raise the nose when I call it.', water: 'We were too low. Stay up on the ring.', terrain: 'We touched outside the runway. Keep the marker on the numbers.', gearup: 'Wheels first this time. I will remind you.',
+  wing: 'We were leaning at touchdown. Wings level near the ground.', nose: 'Nose first. Hold it slightly up and let her settle.', building: 'We drifted off the line. Stay with the ring.', long: 'We were too high and flew past. Get down to the ring early.',
+};
+/** A landing did not work out: line up again with more help, or end the flight after the last try. */
+function reapproach(why: CrashKind | 'long') {
+  if (goingRound) return; if (tryNo >= TRIES) { mode = 'end'; stuck = true; document.body.classList.add('cine'); ap.on = false; snd.hush(); hud.clearSubs(); stats([]); $('#stars').innerHTML = ''; $('#eMark').innerHTML = `Level ${L().n} <b>Landing ${tryNo} of ${TRIES}</b>`; $('#eTitle').textContent = 'Out of tries'; $('#eLead').textContent = 'You flew past the runway on your last landing. Get down to the ring early, then make only small corrections.'; acts([['restart', 'Restart level'], ['levels', 'All levels']]); show('end'); snd.music(true, 0.12); return; }
+  tryNo++; lesson = LESSON[why]; again();
+}
+let stuck = false, graceT = 0; // a thrust key still held from the crash must not take the speed back from Maya
+/** Back on the approach. Try 2: Maya holds the speed. Try 3: she steadies the jet with you as well. */
+function again() {
+  goingRound = true; black(() => { goingRound = false; mode = 'fly'; common(); const i = startAgain(L(), leg, a, ap); dir.resume(i); weather(leg); fx.layout(); show(null); $('#hud').hidden = false; snd.music(false); velWas.copy(a.vel); input.pitch = input.roll = 0; gateSync(); mark('Approach', true); setCam(cockpitCam === 'window' || cockpitCam === 'cabin' || cockpitCam === 'flyby' ? 'cockpit' : cockpitCam);
+    const h = helping(); if (h && !a.dead) ap.engage(a), ap.on = false; graceT = 2; hud.feed('info', `Landing ${tryNo} of ${TRIES}`, h > 1 ? (a.dead ? 'Maya steadies her with you' : 'Maya holds the speed and steadies her with you') : h && !a.dead ? 'Maya holds the speed for you' : ''); dir.talk('Maya', lesson, 'fo'); });
+}
+/** 0 advice only, 1 she holds the speed, 2 she steadies the jet too. */
+const helping = () => (!opt.help || !dir.landing ? 0 : tryNo - 1);
 function landed() {
   mode = 'end'; endT = 0; const td = a.touchdowns[0], fpm = Math.max(...a.touchdowns.map(t => t.fpm)), off = Math.abs(td.across), zone = td.along, home = td.runway === DEST.name, l = L();
   const sc = (v: number, best: number, worst: number) => clamp(1 - (v - best) / (worst - best), 0, 1), gate = dir.gatesSeen ? dir.gatesHit / dir.gatesSeen : 1;
-  let score = sc(fpm, 210, 780) * 40 + sc(off, 3, 22) * 20 + sc(Math.abs(zone - 480), 260, 1100) * 18 + dir.comfort * 0.1 + gate * 12; if (a.touchdowns.length > 1) score -= 4; if (a.tailstrike) score -= 10; score -= Math.min(24, dir.retries * 9) + Math.min(24, apT * 0.25) + Math.min(8, dir.bad > 2 ? (dir.bad - 2) * 1.5 : 0); score = Math.round(clamp(score, 0, 100)); if (!home) score = 0;
+  let score = sc(fpm, 210, 780) * 40 + sc(off, 3, 22) * 20 + sc(Math.abs(zone - 480), 260, 1100) * 18 + dir.comfort * 0.1 + gate * 12; if (a.touchdowns.length > 1) score -= 4; if (a.tailstrike) score -= 10; score -= Math.min(27, (dir.retries + tryNo - 1) * 9) + Math.min(24, apT * 0.25) + Math.min(8, dir.bad > 2 ? (dir.bad - 2) * 1.5 : 0); score = Math.round(clamp(score, 0, 100)); if (!home) score = 0;
   const stars = !home ? 0 : score >= 82 ? 3 : score >= 58 ? 2 : 1, was = save.stars[lv], last = lv === LEVELS.length - 1; save.stars[lv] = Math.max(was, stars); save.score[lv] = Math.max(save.score[lv], score); storeSave(save);
   $('#stars').innerHTML = [0, 1, 2].map(i => starSvg(i < stars, i)).join(''); for (let i = 0; i < stars; i++) setTimeout(() => { if (mode === 'end') snd.star(i); }, 3700 + i * 420);
   $('#eMark').innerHTML = `Level ${l.n} <b>${l.name}</b>`; $('#eTitle').textContent = !home ? 'Wrong field' : fpm < 180 ? 'Perfect' : fpm < 330 ? 'Smooth' : fpm < 560 ? 'Safe' : 'Hard';
-  const tip = !home ? 'Everyone is safe, but this is not where we were going.' : fpm > 560 ? 'Everyone walked off. Raise the nose a little earlier next time.' : off > 12 ? 'Good touchdown. Stay closer to the centreline for another star.' : zone > 1200 ? 'Gentle, but long. Close the thrust a little sooner.' : dir.retries ? 'Do it without a checkpoint for a better score.' : apT > 20 ? 'Hand-fly the approach for a better score.' : stars === 3 ? 'The whole cabin is clapping.' : 'Nicely done.'; const c = (g: boolean, b: boolean) => (g ? 'good' : b ? 'bad' : '');
+  const tip = !home ? 'Everyone is safe, but this is not where we were going.' : fpm > 560 ? 'Everyone walked off. Raise the nose a little earlier next time.' : off > 12 ? 'Good touchdown. Stay closer to the centreline for another star.' : zone > 1200 ? 'Gentle, but long. Close the thrust a little sooner.' : tryNo > 1 ? `Down on try ${tryNo}. Do it first time for a better score.` : dir.retries ? 'Do it without a checkpoint for a better score.' : apT > 20 ? 'Hand-fly the approach for a better score.' : stars === 3 ? 'The whole cabin is clapping.' : 'Nicely done.'; const c = (g: boolean, b: boolean) => (g ? 'good' : b ? 'bad' : '');
   $('#eLead').textContent = tip + (home && !was && !last ? ` ${LEVELS[lv + 1].name} is unlocked.` : home && last && !was ? ' That was the last one. You can fly anything now.' : '');
   stats([['Score', `${score}`, c(score >= 82, score < 45)], ['Touchdown', `${Math.round(fpm)} <small>fpm</small>`, c(fpm < 330, fpm > 560)], ['Off centre', `${off.toFixed(1)} <small>m</small>`, c(off < 5, off > 14)], ['Past the start', `${Math.round(zone)} <small>m</small>`, c(Math.abs(zone - 480) < 300, zone > 1300)], ['Comfort', `${Math.round(dir.comfort)}<small>%</small>`, c(dir.comfort > 85, dir.comfort < 50)], ['Best', `${save.score[lv]}`]]);
   acts(home && !last ? [['next', `Next: ${LEVELS[lv + 1].name}`], ['restart', 'Fly it again'], ['levels', 'All levels']] : [['restart', 'Fly it again'], ['levels', 'All levels']]);
@@ -155,7 +175,7 @@ function command(k: string, shift = false) {
     case 'c': setCam(CAMS[(CAMS.indexOf(view1) + 1) % 5]); break;
     case '1': case '2': case '3': case '4': case '5': setCam(CAMS[+k - 1]); break;
     case 'h': document.body.classList.toggle('nohud'); break;
-    case 'k': fx.showGates = opt.gates = !opt.gates; break;
+    case 'k': fx.showGates = opt.boxes = !opt.boxes; break;
     case 'j': if (dir.canGoAround) around(); else snd.warn(); break;
   }
 }
@@ -165,7 +185,7 @@ let backTo = 'menu';
 document.addEventListener('click', e => {
   const q = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-lv]'); if (q && !q.disabled) { snd.init(); snd.setVolume(opt.vol); snd.ui(); openLevel(+q.dataset.lv!); return; }
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]'); if (!b) return; snd.init(); snd.setVolume(opt.vol); snd.ui(); b.blur(); const d = b.dataset.do!;
-  if (d === 'continue') openLevel(next()); else if (d === 'levels') levels(); else if (d === 'fly') startLevel(); else if (d === 'next') openLevel(Math.min(LEVELS.length - 1, lv + 1)); else if (d === 'restart') { if (lv === 0) startLegNow(0); else startLevel(); } else if (d === 'check') reload(); else if (d === 'menu') menu(); else if (d === 'resume') pause(false); else if (d === 'controls' || d === 'settings') { backTo = mode === 'menu' ? 'menu' : 'pause'; show(d); } else if (d === 'back') show(backTo);
+  if (d === 'continue') openLevel(next()); else if (d === 'levels') levels(); else if (d === 'fly') startLevel(); else if (d === 'next') openLevel(Math.min(LEVELS.length - 1, lv + 1)); else if (d === 'restart') { if (lv === 0) startLegNow(0); else startLevel(); } else if (d === 'check') reload(); else if (d === 'again') reapproach(a.crashed ?? 'long'); else if (d === 'menu') menu(); else if (d === 'resume') pause(false); else if (d === 'controls' || d === 'settings') { backTo = mode === 'menu' ? 'menu' : 'pause'; show(d); } else if (d === 'back') show(backTo);
 });
 addEventListener('pointerdown', () => { if (mode === 'menu') { snd.init(); snd.setVolume(opt.vol); snd.music(true); } else if (mode === 'intro' && introT > 1) startLegNow(0); else if (mode === 'cut' && cutT > 1) cutT = 99; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'fly' && !paused) pause(true); });
@@ -174,8 +194,8 @@ function ui() {
   const keys: [string, string][] = [['Nose down / up', 'W S'], ['Bank left / right', 'A D'], ['Rudder', 'Q E'], ['Thrust up / down', 'R F'], ['Reverse, on the ground', 'F'], ['Wheel brakes', 'Space'], ['Flaps down / up', 'V X'], ['Landing gear', 'G'], ['Spoilers', 'B'], ['Parking brake', 'P'], ['Engines', 'I'], ['Lights', 'L'], ['Autopilot', 'Z'], ['Autothrottle', 'T'], ['Next camera', 'C'], ['Cockpit, chase, window, cabin, flyby', '1–5'], ['Look around', 'Drag'], ['Zoom', 'Wheel'], ['Go around', 'J'], ['Gates on / off', 'K'], ['Hide the display', 'H'], ['Pause', 'Esc']];
   $('#keylist').innerHTML = keys.map(([l, k]) => `<p>${l}<span>${k.split(' ').map(x => `<kbd>${x}</kbd>`).join('')}</span></p>`).join('');
   const save_ = () => { try { localStorage.setItem('goa-bound', JSON.stringify(opt)); } catch { /* fine */ } }; const el = <T extends HTMLElement>(i: string) => $<T>('#' + i);
-  const v = el<HTMLInputElement>('oVol'), vo = el<HTMLInputElement>('oVoice'), g = el<HTMLInputElement>('oGates'), sh = el<HTMLInputElement>('oShake'), n = el<HTMLInputElement>('oInv'), q = el<HTMLSelectElement>('oQ'); v.value = String(opt.vol); vo.checked = opt.voice; g.checked = opt.gates; n.checked = opt.inv; sh.checked = opt.shake; q.value = opt.q; snd.volume = opt.vol; snd.voices = opt.voice; input.invert = opt.inv;
-  v.oninput = () => { opt.vol = +v.value; snd.setVolume(opt.vol); save_(); }; vo.onchange = () => { opt.voice = snd.voices = vo.checked; save_(); }; g.onchange = () => { opt.gates = fx.showGates = g.checked; save_(); }; sh.onchange = () => { opt.shake = sh.checked; save_(); }; n.onchange = () => { opt.inv = input.invert = n.checked; save_(); }; q.onchange = () => { opt.q = q.value as 'low'; save_(); view.resize(Math.min(devicePixelRatio, { low: 1, med: 1.5, high: 2 }[opt.q as 'low'])); fx.resize(innerHeight * view.ratio); };
+  const v = el<HTMLInputElement>('oVol'), vo = el<HTMLInputElement>('oVoice'), g = el<HTMLInputElement>('oGates'), sh = el<HTMLInputElement>('oShake'), n = el<HTMLInputElement>('oInv'), q = el<HTMLSelectElement>('oQ'); v.value = String(opt.vol); vo.checked = opt.voice; const hp = el<HTMLInputElement>('oHelp'); hp.checked = opt.help; hp.onchange = () => { opt.help = hp.checked; save_(); }; g.checked = opt.boxes; n.checked = opt.inv; sh.checked = opt.shake; q.value = opt.q; snd.volume = opt.vol; snd.voices = opt.voice; input.invert = opt.inv;
+  v.oninput = () => { opt.vol = +v.value; snd.setVolume(opt.vol); save_(); }; vo.onchange = () => { opt.voice = snd.voices = vo.checked; save_(); }; g.onchange = () => { opt.boxes = fx.showGates = g.checked; save_(); }; sh.onchange = () => { opt.shake = sh.checked; save_(); }; n.onchange = () => { opt.inv = input.invert = n.checked; save_(); }; q.onchange = () => { opt.q = q.value as 'low'; save_(); view.resize(Math.min(devicePixelRatio, { low: 1, med: 1.5, high: 2 }[opt.q as 'low'])); fx.resize(innerHeight * view.ratio); };
   $('#menuBtn').onclick = () => command('escape');
   // touch controls
   const on = () => { document.body.classList.add('touch'); }; if (touch) on(); addEventListener('touchstart', on, { once: true });
@@ -225,6 +245,13 @@ function camera(dt: number, real: number) {
   const sc = env.sun.shadow.camera, half = inside ? 16 : mode === 'menu' ? 42 : a.agl > 400 ? 34 : 110; if (sc.right !== half) { sc.left = sc.bottom = -half; sc.right = sc.top = half; sc.updateProjectionMatrix(); env.sun.shadow.normalBias = half < 20 ? 0.012 : 0.05; }
 }
 
+/** Maya's hands on the controls: she corrects gently, and gives way the moment you push. */
+function steady() {
+  const g = ap.guidance(a); if (a.agl < 17 && ap.dist < 1800) { g.gamma = lerp(-1.3 * DEG, -3 * DEG, clamp((a.agl - 1) / 12, 0, 1)); g.bank = clamp(g.bank, -3 * DEG, 3 * DEG); }
+  const mix = (mine: number, e: number, k: number) => clamp(mine + clamp(e, -1, 1) * k * (1 - Math.abs(mine)), -1, 1);
+  a.pitchIn = mix(a.pitchIn, (g.gamma - a.gamma) / DEG * 0.5, 0.45); a.rollIn = mix(a.rollIn, (g.bank - a.phi) / DEG * 0.12, 0.45);
+}
+
 // ---------- frame ----------
 const sunS = new THREE.Vector3(), ray = new THREE.Raycaster(); let sunVis = 0, sunWant = 1, tick = 0, gearWas = 1;
 function frame(real: number, render = true) {
@@ -233,27 +260,29 @@ function frame(real: number, render = true) {
   if (mode === 'cut') { cutT += real; a.update(dt); if (cutT > 7) { mode = 'load'; black(() => startLegNow(1)); } }
   if (mode === 'brief') { if (!a.onGround || a.agl > 5) { ap.update(a, dt); a.update(dt); if (ap.s > Math.min(6000, S_END - 7000) || a.crashed) place(); } }
   if (mode === 'fly' && !paused) {
+    graceT = input.thr ? graceT - dt : Math.min(graceT, 0.3);
     // pilot → aircraft
     const man = !ap.on; a.pitchIn = man ? input.pitch : 0; a.rollIn = man || a.onGround ? input.roll : 0; a.yawIn = input.yaw; a.brake = input.brake;
     if (ap.on && (Math.abs(input.pitch) > 0.6 || Math.abs(input.roll) > 0.6)) { ap.disengage(a); ap.athr = false; snd.apDisc(); dir.talk('Maya', 'Autopilot off. You have control.', 'fo'); }
-    if (input.thr) { if (a.parking && input.thr > 0 && dir.id === 'park') dir.oops('Parking brake is still on', 'Press P first', 4); a.throttle = clamp(a.throttle + input.thr * 0.45 * dt, 0, 1); if (!ap.on) ap.athr = false; }
+    if (input.thr && !(graceT > 0 && ap.athr)) { if (a.parking && input.thr > 0 && dir.id === 'park') dir.oops('Parking brake is still on', 'Press P first', 4); a.throttle = clamp(a.throttle + input.thr * 0.45 * dt, 0, 1); if (!ap.on && ap.athr) { ap.athr = false; hud.feed('info', 'Your thrust'); } }
     if (dir.id === 'roll' && input.pitch > 0.6 && a.ias / KT > 40 && a.ias / KT < 118) dir.oops('Too early', 'Wait for 134 knots', 6); a.reverse = a.onGround && a.throttle < 0.02 && a.touchdowns.length > 0 && a.gs > 9 && !a.dead && (input.has('f', 'pagedown', '-') || input.tRev || input.thr < -0.5); if (input.tRev && a.onGround && a.touchdowns.length) a.throttle = 0;
     if (ap.on && ap.s > S_END - 5000 && a.agl < 90) { ap.disengage(a); ap.athr = false; snd.apDisc(); dir.talk('Maya', 'Autopilot off. You have control.', 'fo'); }
+    if (helping() > 1 && !a.onGround && !ap.on && !(dir.shear > 0 && dir.shear < 3)) steady(); if (ap.athr && !ap.on && a.agl < 9 && dir.landing) { a.throttle = 0; ap.athr = false; }
     ap.update(a, dt); a.update(dt); const stepWas = dir.id; dir.update(dt); if (ap.on) apT += dt;
     accel.lerp(v1.copy(a.vel).sub(velWas).divideScalar(Math.max(dt, 0.001)).applyQuaternion(q1.copy(a.quat).invert()), 1 - Math.exp(-dt * 5)); velWas.copy(a.vel);
     buff = lerp(buff, a.onGround ? 0 : (a.turb * 0.5 + Math.abs(a.downdraft) * 0.13) * (0.6 + 0.6 * Math.sin(time * 0.9) ** 2) + (a.gearPos > 0.05 && a.gearPos < 0.95 ? 0.3 : 0) + (a.flapPos > 3.500 ? 0.12 : 0), 1 - Math.exp(-dt * 3));
     if (dir.id !== stepWas && ['climb', 'gear', 'final', 'circuit', 'glide', 'final6'].includes(dir.id) && !dir.warning && !a.onGround && !(dir.shear > 0 && dir.shear < 3)) mark(dir.id === 'climb' || dir.id === 'circuit' ? 'Airborne' : dir.id === 'glide' ? 'Gliding' : dir.id === 'gear' ? 'Approach' : 'Final approach');
-    while (gateIdx < fx.gateS.length && fx.gateS[gateIdx] < ap.s) { if (!a.onGround) { const s = fx.gateS[gateIdx], r = S_END - s < 7000 ? 60 : 120; dir.gatesSeen++; if (Math.hypot(ap.xte, a.pos.y - altAt(s) * FT) < r) { dir.gatesHit++; if (opt.gates) snd.gate(); } } gateIdx++; }
+    while (gateIdx < fx.gateS.length && fx.gateS[gateIdx] < ap.s) { if (!a.onGround) { const s = fx.gateS[gateIdx], r = S_END - s < 7000 ? 60 : 120; dir.gatesSeen++; if (Math.hypot(ap.xte, a.pos.y - altAt(s) * FT) < r) { dir.gatesHit++; if (opt.boxes) snd.gate(); } } gateIdx++; }
     if (a.gearPos > 0.03 !== gearWas > 0.03) gearWas = a.gearPos;
-    if (a.crashed) crash(); else if (dir.again) around(); else if (dir.done) { if (leg + 1 < L().legs.length) cutaway(); else landed(); }
+    if (a.crashed) crash(); else if (dir.again) reapproach('long'); else if (dir.done) { if (leg + 1 < L().legs.length) cutaway(); else landed(); }
   } else if (mode === 'crash') { endT += real; if (endT > 2.4) slow = lerp(slow, 0.8, real); view.grade.uniforms.uDead.value = smooth(0.4, 3.2, endT) * 0.86; if (endT > 4) crashScreen(); }
-  else if (mode === 'end') { endT += real; if (!a.crashed) { a.throttle = 0; a.brake = 1; a.parking = true; a.reverse = false; a.update(dt); } }
+  else if (mode === 'end') { endT += real; if (!a.crashed && !stuck) { a.throttle = 0; a.brake = 1; a.parking = true; a.reverse = false; a.update(dt); } }
   else if (mode === 'menu') { a.n1 = [0.24, 0.24]; }
 
   craft.position.copy(a.pos); craft.quaternion.copy(a.quat); craft.updateMatrixWorld(); camera(dt, real);
   env.update(time, cam.position, a.pos, view1 === 'cabin' || view1 === 'window'); if (env.thunder > 0) { snd.thunder(env.thunder); env.thunder = 0; } ports.forEach(p => p.update(time, cam.position)); scenery.cull(cam.position); if (tick % 2 === 0) scenery.boats(time); clouds.update(cam.position); deck.rain = snd.rain = L().wx.rain; rain.update(L().wx.rain, paused ? 0 : dt, a.vel, a.wind, view1 === 'chase' || view1 === 'flyby' ? 1 : 3.2); fx.update(a, dt, ap.s, cam.position);
   if (ext.root.visible) ext.update(a, time, Math.max(dt, 0.001)); if (deck.root.visible) deck.update(a, ap, time, dt, true); if (cabin.root.visible) cabin.update(time, a.nz, a.phi);
-  if (!$('#hud').hidden && mode !== 'cut') hud.update(a, ap, dir, cam, dt, mode === 'fly' && !paused && (view1 === 'cockpit' || view1 === 'chase') && !document.body.classList.contains('nohud'));
+  if (!$('#hud').hidden && mode !== 'cut') dir.talkDown = opt.help; hud.tryNo = tryNo; hud.update(a, ap, dir, cam, dt, mode === 'fly' && !paused && (view1 === 'cockpit' || view1 === 'chase') && !document.body.classList.contains('nohud'));
   if (document.body.classList.contains('touch') && tick % 10 === 0) { $('#thr i').style.height = a.throttle * 100 + '%'; const want = mode === 'fly' ? (dir.card()?.keys ?? []).map(k => KEYMAP[k[0]]) : []; const gb = $('#tb [data-t=i],#tb [data-t=j]'), go = dir.canGoAround ? 'j' : 'i'; if (gb.dataset.t !== go) { gb.dataset.t = go; gb.textContent = go === 'j' ? 'Go around' : 'Engines'; } document.querySelectorAll<HTMLElement>('#tb button').forEach(b => b.classList.toggle('hot', want.includes(b.dataset.t!))); }
   if (mode === 'menu') snd.rain = 0; snd.update(a, real, cam.position.distanceTo(a.pos));
   // sun flare with a cheap occlusion ray against the airframe

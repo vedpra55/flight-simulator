@@ -1,16 +1,16 @@
 // Headless: a test pilot flies every level through the real flight model, director and scenarios.
-// usage: npx tsx tests/levels.ts [level|all] [good|sloppy|idle] [-v]
+// usage: npx tsx tests/levels.ts [level|all] [good|sloppy|coach] [-v]
 import { Aircraft } from '../src/sim/aircraft';
 import { Autopilot } from '../src/sim/autopilot';
 import { DEG, DEST, FT, KT, S_END, spdAt, toRunway } from '../src/sim/layout';
 import { Director } from '../src/director';
 import { LEVELS, startLeg } from '../src/levels';
 
-const arg = process.argv[2] ?? 'all', kinds = process.argv[3] ? [process.argv[3]] : ['good', 'sloppy'], v = process.argv.includes('-v'); let fails = 0;
+const arg = process.argv[2] ?? 'all', kinds = process.argv[3] ? [process.argv[3]] : ['good', 'sloppy', 'coach'], v = process.argv.includes('-v'); let fails = 0;
 const quiet = { say() {}, ui() {}, warn() {}, alarm() {}, bang() {}, chime() {} };
 for (const L of LEVELS) for (const kind of kinds) {
   if (arg !== 'all' && +arg !== L.n) continue;
-  const a = new Aircraft(), ap = new Autopilot(), log: string[] = []; let t = 0, leg = 0, last = '', warn = '', wait = 0, prev = 0, tries = 0, gone = false; const warns: Record<string, number> = {}; const dt = 1 / 30, bad = kind === 'sloppy';
+  const a = new Aircraft(), ap = new Autopilot(), log: string[] = []; let t = 0, leg = 0, last = '', warn = '', wait = 0, prev = 0, tries = 0, gone = false; const heard: string[] = []; const warns: Record<string, number> = {}; const dt = 1 / 30, bad = kind === 'sloppy';
   const d = new Director(a, ap, quiet, () => {}, (k, a1, b) => log.push(`   ${t.toFixed(0)}s [${k}] ${a1}${b ? ' · ' + b : ''}`));
   startLeg(L, 0, a, ap); d.begin(L, 0);
   while (t < 900 && !a.crashed) {
@@ -29,6 +29,8 @@ for (const L of LEVELS) for (const kind of kinds) {
       const fl = id.startsWith('flare'); if (fl) { th = -1; p = bad ? 0 : a.gamma / DEG < -1.8 ? 1 : 0; if (L.wx.kt > 15 && !bad && a.agl < 3.5) { let e2 = DEST.heading * DEG - a.psi; e2 = Math.atan2(Math.sin(e2), Math.cos(e2)); y = Math.max(-1, Math.min(1, e2 * 9)); r = Math.max(-1, Math.min(1, -a.phi * 4)); } }
       if (a.failed[0]) { th = 0; a.speedbrake = k > spdAt(ap.s) + (a.speedbrake ? 3 : 14) && a.agl > 40; }
     }
+    // 'coach': on the approach, do only what Maya says, a third of a second late
+    if (kind === 'coach') { if (d.coach?.text.startsWith('Go around')) d.again = true; heard.push(d.coach?.dir ?? ''); const c = heard.length > 10 ? heard.shift()! : ''; if (d.coach && !a.onGround) { p = c === 'up' ? 0.5 : c === 'down' ? -0.5 : 0; r = c === 'right' ? 0.45 : c === 'left' ? -0.45 : 0; y = 0; if (!a.dead) th = c === 'more' ? 1 : c === 'less' ? -1 : 0; if (a.dead) a.speedbrake = c === 'less' ? true : k > spdAt(ap.s) + 4 && a.speedbrake; } }
     prev = k; a.pitchIn = p; a.rollIn = r; a.yawIn = y; a.throttle = Math.max(0, Math.min(1, a.throttle + th * 0.52 * dt));
     if ((wait -= dt) < 0 && !d.waiting) {
       if (id === 'start') { a.engineOn = [true, true]; } else if (id === 'park') a.parking = false; else if (id === 'flaps') { a.flapIdx++; wait = .6; } else if (id === 'gearup') a.gearDown = false; else if (id === 'gear' || id === 'gear6') { a.gearDown = true; } else if (id === 'arm') a.spoilerArmed = true; else if (id === 'relight') d.relight();
@@ -36,8 +38,8 @@ for (const L of LEVELS) for (const kind of kinds) {
     }
     ap.update(a, dt); a.update(dt); d.update(dt); t += dt;
   }
-  const td = a.touchdowns[0], ok = !a.crashed && !!td && a.gs < 2 && td.runway === DEST.name; if (!ok && kind === 'good') fails++;
-  console.log(`${ok ? 'ok  ' : kind === 'good' ? 'FAIL' : 'lost'} level ${L.n} ${L.name}, ${kind}: ${t.toFixed(0)}s ${a.crashed ?? ''} ${td ? `${td.fpm.toFixed(0)}fpm ${td.kt.toFixed(0)}kt ${td.along.toFixed(0)}m off${td.across.toFixed(1)} crab${td.crab.toFixed(1)}` : 'no touchdown'} stop ${toRunway(DEST, a.pos.x, a.pos.z).along + 1724 | 0}m comfort ${d.comfort.toFixed(0)} missed ${tries} warns ${JSON.stringify(Object.fromEntries(Object.entries(warns).map(([k, x]) => [k.split('|')[0], +x.toFixed(1)])))}`);
-  if (v || (!ok && kind === 'good')) console.log(log.join('\n'));
+  const td = a.touchdowns[0], ok = !a.crashed && !!td && a.gs < 2 && td.runway === DEST.name; if (!ok && kind !== 'sloppy') fails++;
+  console.log(`${ok ? 'ok  ' : kind !== 'sloppy' ? 'FAIL' : 'lost'} level ${L.n} ${L.name}, ${kind}: ${t.toFixed(0)}s ${a.crashed ?? ''} ${td ? `${td.fpm.toFixed(0)}fpm ${td.kt.toFixed(0)}kt ${td.along.toFixed(0)}m off${td.across.toFixed(1)} crab${td.crab.toFixed(1)}` : 'no touchdown'} stop ${toRunway(DEST, a.pos.x, a.pos.z).along + 1724 | 0}m comfort ${d.comfort.toFixed(0)} missed ${tries} warns ${JSON.stringify(Object.fromEntries(Object.entries(warns).map(([k, x]) => [k.split('|')[0], +x.toFixed(1)])))}`);
+  if (v || (!ok && kind !== 'sloppy')) console.log(log.join('\n'));
 }
 process.exit(fails ? 1 : 0);
