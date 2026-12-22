@@ -130,7 +130,7 @@ const LESSON: Record<CrashKind | 'long', string> = {
 };
 /** A landing did not work out: line up again with more help, or end the flight after the last try. */
 function reapproach(why: CrashKind | 'long') {
-  if (goingRound) return; if (tryNo >= TRIES) { mode = 'end'; stuck = true; document.body.classList.add('cine'); ap.on = false; snd.hush(); hud.clearSubs(); stats([]); $('#stars').innerHTML = ''; $('#eMark').innerHTML = `Level ${L().n} <b>Landing ${tryNo} of ${TRIES}</b>`; $('#eTitle').textContent = 'Out of tries'; $('#eLead').textContent = 'You flew past the runway on your last landing. Get down to the ring early, then make only small corrections.'; acts([['restart', 'Restart level'], ['levels', 'All levels']]); show('end'); snd.music(true, 0.12); return; }
+  if (goingRound) return; if (tryNo >= TRIES) { mode = 'end'; stuck = true; setCam('chase'); ap.on = false; snd.hush(); hud.clearSubs(); stats([]); $('#stars').innerHTML = ''; $('#eMark').innerHTML = `Level ${L().n} <b>Landing ${tryNo} of ${TRIES}</b>`; $('#eTitle').textContent = 'Out of tries'; $('#eLead').textContent = 'You flew past the runway on your last landing. Get down to the ring early, then make only small corrections.'; acts([['restart', 'Restart level'], ['levels', 'All levels']]); show('end'); snd.music(true, 0.12); return; }
   tryNo++; lesson = LESSON[why]; again();
 }
 let stuck = false, graceT = 0; // a thrust key still held from the crash must not take the speed back from Maya
@@ -152,7 +152,7 @@ function landed() {
   $('#eLead').textContent = tip + (home && !was && !last ? ` ${LEVELS[lv + 1].name} is unlocked.` : home && last && !was ? ' That was the last one. You can fly anything now.' : '');
   stats([['Score', `${score}`, c(score >= 82, score < 45)], ['Touchdown', `${Math.round(fpm)} <small>fpm</small>`, c(fpm < 330, fpm > 560)], ['Off centre', `${off.toFixed(1)} <small>m</small>`, c(off < 5, off > 14)], ['Past the start', `${Math.round(zone)} <small>m</small>`, c(Math.abs(zone - 480) < 300, zone > 1300)], ['Comfort', `${Math.round(dir.comfort)}<small>%</small>`, c(dir.comfort > 85, dir.comfort < 50)], ['Best', `${save.score[lv]}`]]);
   acts(home && !last ? [['next', `Next: ${LEVELS[lv + 1].name}`], ['restart', 'Fly it again'], ['levels', 'All levels']] : [['restart', 'Fly it again'], ['levels', 'All levels']]);
-  snd.applause(); snd.chime(); hud.clearSubs(); hud.clearFeed(); document.body.classList.add('cine'); setCam('chase'); setTimeout(() => { if (mode === 'end' && !a.crashed) { show('end'); snd.music(true); } }, 3200);
+  snd.applause(); snd.chime(); hud.clearSubs(); hud.clearFeed(); setCam('chase'); setTimeout(() => { if (mode === 'end' && !a.crashed) { show('end'); snd.music(true); } }, 3200);
 }
 
 // ---------- input ----------

@@ -38,7 +38,7 @@ export class Hud {
     this.busy -= dt; if (this.busy <= 0) { if (dir.warning) this.queue = this.queue.filter(x => x[0] !== 'good' && x[0] !== 'info'); const q = this.queue.shift(), el = $('#feed'); if (q) { el.className = ''; void el.offsetWidth; $('#feed b').textContent = q[1]; $('#feed span').textContent = words(q[2] ?? ''); el.className = q[0] + ' on'; this.busy = q[0] === 'good' ? 1.3 : 2.6; } }
     if (this.tick++ % 4) return;
     const k = a.onGround && a.gs < 12 ? a.gs / KT : a.ias / KT, ft = a.pos.y / FT, card = dir.card(), T = $('#task');
-    T.style.visibility = card && !a.crashed ? 'visible' : 'hidden';
+    T.style.visibility = card && !a.crashed ? '' : 'hidden';
     if (card) {
       // one line in the centre: Maya's correction while landing, otherwise the task
       const steer = ['final', 'flare', 'final6', 'flare6', 'glide'].includes(dir.id) || dir.waiting, c = steer ? dir.coach : null, title = c?.text ?? card.title;
