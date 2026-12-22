@@ -24,7 +24,7 @@ for (const L of LEVELS) for (const kind of kinds) {
     else if (a.onGround) { a.throttle = 0; a.reverse = a.gs > 25 && !a.failed[0]; a.brake = 1; const q = toRunway(DEST, a.pos.x, a.pos.z), h = DEST.heading * DEG; let e = a.psi - h; e = Math.atan2(Math.sin(e), Math.cos(e)); r = Math.max(-1, Math.min(1, -q.across * 0.06 - e * 5)); }
     else {
       p = Math.max(-1, Math.min(1, eg * 0.5 * gain)); r = Math.max(-1, Math.min(1, eb * 0.12 * gain)); if (id === 'rotate' || (id === 'gearup' && a.agl < 60)) p = a.theta / DEG < 10 ? 1 : 0; if (id === 'swing') { y = -0.8; p = a.theta / DEG < 8 ? 0.6 : 0; }
-      const want = L.fail === 'right' && a.failed[1] && ap.dist > 6500 ? 150 : spdAt(ap.s), acc = (k - prev) / dt, e = k - want + acc * 5; th = e < -2 ? 1 : e > 2 ? -1 : 0; if (['rotate', 'swing', 'gearup'].includes(id)) th = 1;
+      const want = L.fail === 'right' && a.failed[1] && ap.dist > 6500 ? 158 : spdAt(ap.s), acc = (k - prev) / dt, e = k - want + acc * 5; th = e < -2 ? 1 : e > 2 ? -1 : 0; if (['rotate', 'swing', 'gearup'].includes(id)) th = 1;
       if (d.shear > 0 && d.shear < 3 && !gone) { th = 1; p = a.theta / DEG < 13 ? 1 : 0; r = Math.max(-1, Math.min(1, -a.phi * 3)); }
       const fl = id.startsWith('flare'); if (fl) { th = -1; p = bad ? 0 : a.gamma / DEG < -1.8 ? 1 : 0; if (L.wx.kt > 15 && !bad && a.agl < 3.5) { let e2 = DEST.heading * DEG - a.psi; e2 = Math.atan2(Math.sin(e2), Math.cos(e2)); y = Math.max(-1, Math.min(1, e2 * 9)); r = Math.max(-1, Math.min(1, -a.phi * 4)); } }
       if (a.failed[0]) { th = 0; a.speedbrake = k > spdAt(ap.s) + (a.speedbrake ? 3 : 14) && a.agl > 40; }

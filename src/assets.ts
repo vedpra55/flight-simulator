@@ -22,7 +22,7 @@ const slice = (i: HTMLImageElement, k: number) => { const c = document.createEle
 export async function loadAssets(aniso: number) {
   const a8 = Math.min(aniso, 8), [gr, fa, gl, ro, as, an, wn, cl, ln, tr, ...pp] = await Promise.all([ground, facades, glass, roofs, asphalt, asphaltN, waterN, cloth, leatherN, trees, p0, p1, p2, p3, p4, p5, p6, p7].map(img));
   T.ground = layers(gr, a8, false); T.facades = layers(fa, a8, true, gl); T.roofs = layers(ro, 4, true); T.asphalt = tex(as, aniso, false); T.asphaltImg = as; T.asphaltN = tex(an, a8, false); T.waterN = tex(wn, a8, false);
-  T.fabric = tex(slice(cl, 0), a8); T.leather = tex(slice(cl, 1), a8); T.carpet = tex(slice(cl, 2), a8); T.leatherN = tex(ln, a8, false); T.trees = tex(tr, 4); T.trees.wrapS = T.trees.wrapT = THREE.ClampToEdgeWrapping;
+  T.fabric = tex(slice(cl, 0), a8, false); T.leather = tex(slice(cl, 1), a8, false); T.carpet = tex(slice(cl, 2), a8, false); T.leatherN = tex(ln, a8, false); T.trees = tex(tr, 4); T.trees.wrapS = T.trees.wrapT = THREE.ClampToEdgeWrapping;
   // seated people: quantised meshes, unpacked once
   const s = atob(peopleBin.slice(peopleBin.indexOf(',') + 1)), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); let o = 0; const pad = (x: number) => (x + 3) & ~3;
   T.people = people.map((j, k) => {

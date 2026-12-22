@@ -131,7 +131,7 @@ export class Airport {
     this.group.visible = Math.hypot(cam.x - this.r.cx, cam.z - this.r.cz) < 30000;
     if (!this.group.visible) return;
     // PAPI: each lamp flips from red to white at its own angle, 2.5° … 3.5°
-    this.lamps.color.setScalar(0.9 + 1.5 * Math.max(GL.uNight.value, GL.uOv.value * 0.8));
+    const lit = Math.max(GL.uNight.value, GL.uOv.value * 0.8); this.lamps.color.setScalar(0.9 + 1.5 * lit); this.lamps.size = 1.1 + 2.3 * lit;
     for (const { m: lamps, p } of this.papi) {
     const a = Math.atan2(cam.y - this.r.elev, Math.hypot(cam.x - p.x, cam.z - p.z)) / DEG;
     [3.5, 3.17, 2.83, 2.5].forEach((lim, i) => (lamps[i].material as THREE.MeshBasicMaterial).color.setRGB(...(a > lim ? [5, 4.8, 4.2] : [6, 0.25, 0.12]) as [number, number, number]));

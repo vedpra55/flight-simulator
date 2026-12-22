@@ -39,7 +39,7 @@ export class Aircraft {
   /** Weather acting on the jet: rough air 0..1, extra vertical air (m/s, down negative), tyre grip 0..1. */
   turb = 0; downdraft = 0; grip = 1;
   /** What the pilot's hands have actually moved: big surfaces take time. */
-  private pit = 0; private rol = 0; private yaw = 0; private asym = 0;
+  private pit = 0; private rol = 0; private yaw = 0; private asym = 0; private trim = 0;
   // autopilot commands override the stick when set
   ap: { gamma: number; bank: number } | null = null;
 
@@ -95,7 +95,7 @@ export class Aircraft {
     this.ias = kt * KT; this.tas = this.gs = tas; this.attitude(); this.alpha = a; this.agl = h - ground(x, z) - 2.95;
   }
   private common() {
-    this.failed = [false, false]; this.turb = this.downdraft = 0; this.grip = 1; this.pit = this.rol = this.yaw = this.asym = 0;
+    this.failed = [false, false]; this.turb = this.downdraft = 0; this.grip = 1; this.pit = this.rol = this.yaw = this.asym = this.trim = 0;
     this.crashed = null; this.tailstrike = false; this.touchdowns = []; this.ap = null;
     this.pitchIn = this.rollIn = this.yawIn = 0; this.brake = 0; this.reverse = false;
     this.speedbrake = false; this.spoilerPos = 0; this.phiHold = 0; this.gammaHold = 0; this.airborneFor = 0;
@@ -191,7 +191,8 @@ export class Aircraft {
     force.x -= q * S * 0.95 * this.beta;
     const each = this.n1.map(n => Math.max(0, (n - 0.2) / 0.8) ** 2);
     const lapse = Math.pow(rho / 1.225, 0.75) * (1 - 0.22 * clamp(speed / 260, 0, 1));
-    this.asym = ((each[0] - each[1]) / 2) * TMAX * lapse * 4.9 / IY; // yaw acceleration from uneven thrust, + = nose right
+    // uneven thrust yaws her, + = nose right. Rudder trim takes most of it out once you have had a while to fight it.
+    const pull = ((each[0] - each[1]) / 2) * TMAX * lapse * 4.9 / IY, tr = this.failed[1] && !this.onGround && this.airborneFor > 9 ? pull * 0.85 : 0; this.trim += (tr - this.trim) * Math.min(1, dt / (Math.abs(tr) < Math.abs(this.trim) ? 0.9 : 4)); this.asym = pull - this.trim;
     const thr = this.thrustFrac * TMAX * Math.pow(rho / 1.225, 0.75) * (1 - 0.22 * clamp(speed / 260, 0, 1));
     force.z -= this.reverse && this.onGround ? -thr * 0.42 : thr;
     const aeroUp = force.y;

@@ -68,7 +68,7 @@ export const ROUTES: Record<RouteId, RouteDef> = {
   goa: { dest: GOA, gs: true, alt: [[0, 1700]], spd: [[0, 185], [-10800, 180], [-8200, 160], [-5600, 135]], pts: arrival(GOA, 9400, 4200, 28) },
   goaShort: { dest: GOA, gs: true, alt: [[0, 1700]], spd: [[0, 165], [-8000, 160], [-5400, 135]], pts: arrival(GOA, 7600, 1900, 9) },
   bom: { dest: MUMBAI, gs: true, alt: [[0, 1500]], spd: [[0, 175], [-9000, 165], [-5600, 137]], pts: arrival(MUMBAI, 8200, 2600, -20) },
-  ret: { dest: MUMBAI_09, gs: true, alt: [[0, 40], [2000, 40], [6500, 750], [11000, 1200]], spd: [[0, 150], [-7000, 150], [-4000, 138]], pts: [take, { name: 'TURN', x: -3000, z: 0, r: 1700 }, { name: 'SEA', x: -6300, z: 3300, r: 1500 }, { name: 'BACK', x: -8500, z: 3300, r: 1550 }, { name: 'FINAL', x: -8500, z: 0, r: 1550 }, { name: 'VABB', ...onFinal(MUMBAI_09, 0), r: 0 }] },
+  ret: { dest: MUMBAI_09, gs: true, alt: [[0, 40], [2000, 40], [6500, 750], [11000, 1200]], spd: [[0, 158], [-7000, 156], [-4000, 138]], pts: [take, { name: 'TURN', x: -3000, z: 0, r: 1700 }, { name: 'SEA', x: -6300, z: 3300, r: 1500 }, { name: 'BACK', x: -8500, z: 3300, r: 1550 }, { name: 'FINAL', x: -8500, z: 0, r: 1550 }, { name: 'VABB', ...onFinal(MUMBAI_09, 0), r: 0 }] },
   glide: { dest: GOA, gs: false, alt: [[0, 5000], [2600, 4850], [-6000, 1500], [-3000, 880], [-1000, 400], [0, 184]], spd: [[0, 215], [-7000, 200], [-5000, 178], [-3000, 158], [-1200, 146], [0, 140]], pts: arrival(GOA, 9000, 8000, 34) },
 };
 export let ROUTE: RouteDef = ROUTES.world;

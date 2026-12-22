@@ -105,9 +105,9 @@ export class Director {
     if (L.fail === 'right' && !a.failed[1] && (k > V1 + 5 && !a.onGround || a.agl > 6)) { a.failed[1] = true; this.snd.bang(); this.snd.alarm(); this.feed('bad', 'Right engine failed', 'Hold Q and lean left'); }
     if (L.fail === 'both' && !a.failed[0] && this.t > 5) { a.failed = [true, true]; this.snd.bang(); this.snd.alarm(); this.feed('bad', 'Both engines stopped', 'Nose down, keep your speed'); this.talk('Maya', 'We have lost both engines! Mayday, mayday, Jazz 427.', 'fo'); }
     if (L.shear) {
-      if (this.shear === 0 && d < 5600 && !a.onGround) { this.shear = 0.001; this.failT = 0; this.snd.alarm(); this.feed('bad', 'Wind shear', 'Full thrust, nose up'); this.talk('Aircraft', 'Wind shear. Wind shear.', 'gpws'); }
+      if (this.shear === 0 && d < 4300 && !a.onGround) { this.shear = 0.001; this.failT = 0; this.snd.alarm(); this.feed('bad', 'Wind shear', 'Full thrust, nose up'); this.talk('Aircraft', 'Wind shear. Wind shear.', 'gpws'); }
       else if (this.shear > 0 && this.shear < 3) {
-        this.failT += dt; const p = smooth(0, 1.6, this.failT) * (1 - smooth(7, 12, this.failT)); a.downdraft = 6.5 * p; extra = -26 * p;
+        this.failT += dt; const p = smooth(0, 1.6, this.failT) * (1 - smooth(7, 12, this.failT)); a.downdraft = 9 * p; extra = -34 * p;
         this.shear = clamp(this.failT / 12 * 3, 0.001, 3);
         if (this.failT > 5 && a.vs > 2.5 && k > 125 && a.throttle > 0.8) { this.shear = 3; this.feed('good', 'You are out of it', 'Rejoin the ring, or press J to go around'); this.fo('Good flying. We are clear of it.'); }
         else if (this.shear >= 3) this.feed('good', 'The wind is back', 'Rejoin the ring, or press J to go around');
