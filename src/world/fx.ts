@@ -18,7 +18,7 @@ export class Effects {
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
         attribute vec4 aCol; attribute float aSize; uniform float uH; varying vec4 vC;
-        void main(){ vC=aCol; vec4 mvPosition=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*mvPosition; gl_PointSize=min(900., aSize*uH*projectionMatrix[1][1]/max(.1,-mvPosition.z));
+        void main(){ vC=aCol; vec4 mvPosition=modelViewMatrix*vec4(position,1.); vC.a*=smoothstep(2.+aSize*.35, 7.+aSize*1.1, -mvPosition.z); gl_Position=projectionMatrix*mvPosition; gl_PointSize=min(900., aSize*uH*projectionMatrix[1][1]/max(.1,-mvPosition.z));
         #include <logdepthbuf_vertex>
         #include <fog_vertex>
         }`,

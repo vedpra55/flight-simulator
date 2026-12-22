@@ -37,7 +37,7 @@ export class View {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.NoToneMapping; this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
     const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples }); this.composer = new EffectComposer(this.renderer, rt);
-    this.composer.addPass(new RenderPass(scene, cam)); this.bloom = new UnrealBloomPass(new THREE.Vector2(16, 16), 0.32, 0.7, 1.05); this.composer.addPass(this.bloom); this.grade = new ShaderPass(Grade); this.composer.addPass(this.grade);
+    this.composer.addPass(new RenderPass(scene, cam)); this.bloom = new UnrealBloomPass(new THREE.Vector2(16, 16), 0.32, 0.7, 1.05); const hp = (this.bloom as any).materialHighPassFilter as THREE.ShaderMaterial; hp.fragmentShader = hp.fragmentShader.replace('65504.0', '7.0'); hp.needsUpdate = true; /* one mirror-bright pixel must not white out the screen */ this.composer.addPass(this.bloom); this.grade = new ShaderPass(Grade); this.composer.addPass(this.grade);
   }
   resize(ratio = this.ratio) { this.ratio = ratio; const w = innerWidth, h = innerHeight; this.renderer.setPixelRatio(ratio); this.renderer.setSize(w, h, false); this.composer.setPixelRatio(ratio); this.composer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.grade.uniforms.uAsp.value = w / h; }
 }

@@ -135,7 +135,7 @@ export class Airport {
     for (const { m: lamps, p } of this.papi) {
     const a = Math.atan2(cam.y - this.r.elev, Math.hypot(cam.x - p.x, cam.z - p.z)) / DEG;
     [3.5, 3.17, 2.83, 2.5].forEach((lim, i) => (lamps[i].material as THREE.MeshBasicMaterial).color.setRGB(...(a > lim ? [5, 4.8, 4.2] : [6, 0.25, 0.12]) as [number, number, number]));
-    const d = lamps[0].getWorldPosition(this.v).distanceTo(cam); lamps.forEach(m => m.scale.setScalar(Math.min(7, 0.55 + d / 900))); }
+    const d = lamps[0].getWorldPosition(this.v).distanceTo(cam); lamps.forEach(m => (m.material as THREE.MeshBasicMaterial).color.multiplyScalar(0.25 + 0.75 * Math.min(1, d / 700))); lamps.forEach(m => m.scale.setScalar(Math.min(7, 0.55 + d / 900))); }
     const k = Math.floor((t * 14) % 16); for (const s of this.strobes) { const c = s.geometry.getAttribute('color') as THREE.BufferAttribute; for (let i = 0; i < 10; i++) { const on = 9 - i === k ? 1.6 : 0; c.setXYZ(i, on, on, on); } c.needsUpdate = true; }
     this.sock.rotation.set(0.35 + Math.sin(t * 2.2) * 0.06, Math.sin(t * 0.7) * 0.25, 0);
   }

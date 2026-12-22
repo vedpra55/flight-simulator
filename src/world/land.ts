@@ -136,12 +136,12 @@ function buildingMaterial() {
   const m = new THREE.MeshLambertMaterial();
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uNight: G.uNight, uWet: G.uWet, uOv: G.uOv, uSkyH: G.uSkyH, uSkyZ: G.uSkyZ, uSunDir: G.uSunDir, uSunCol: G.uSunCol, uFac: { value: T.facades }, uRoof: { value: T.roofs } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFace; varying vec3 vB, vBN, vWN; varying float vR; flat varying float vF;')
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFace; varying vec3 vB, vBN, vWN, vSz; varying float vR; flat varying float vF;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-        vB = position*sc; vBN = normal; vF = aFace; vWN = mat3(instanceMatrix)*(normal/(sc*sc)); vR = fract(instanceMatrix[3].x*.173 + instanceMatrix[3].z*.311);`);
+        vB = position*sc; vSz = sc; vBN = normal; vF = aFace; vWN = mat3(instanceMatrix)*(normal/(sc*sc)); vR = fract(instanceMatrix[3].x*.173 + instanceMatrix[3].z*.311);`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vB, vBN, vWN; varying float vR; flat varying float vF; uniform float uNight,uWet,uOv; uniform vec3 uSkyH,uSkyZ,uSunDir,uSunCol; uniform highp sampler2DArray uFac,uRoof; vec3 extra = vec3(0.);
+      varying vec3 vB, vBN, vWN, vSz; varying float vR; flat varying float vF; uniform float uNight,uWet,uOv; uniform vec3 uSkyH,uSkyZ,uSunDir,uSunCol; uniform highp sampler2DArray uFac,uRoof; vec3 extra = vec3(0.);
       float hb(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float fd = length(vFogW), roofL = floor(vF*.1+.01), fl = mod(vF,10.);
@@ -154,6 +154,8 @@ function buildingMaterial() {
           extra += gl*fr*sky*.85 + gl*uSunCol*pow(max(dot(R,uSunDir),0.),90.)*2.5*(1.-uOv);
           float lit = step(mix(.60,.72,tower), hb(floor(q*n)+floor(vR*97.))); vec3 lc = mix(vec3(1.,.60,.28), vec3(.85,.92,1.), step(.72, hb(floor(q*n)+3.7))*.8); extra += uNight*gl*lit*lc*(.35+.5*hb(floor(q*n)+8.1))*mix(1.,.7,smoothstep(1500.,6000.,fd));
         } else { vec3 rt = texture(uRoof, vec3(abs(vBN.y) > .95 ? vB.xz*.11 : vec2(abs(vBN.x)>abs(vBN.z)?vB.z:vB.x, vB.y*1.7)*.21, roofL)).rgb; diffuseColor.rgb = roofL < .5 ? rt*(.8+.4*vR) : roofL < 1.5 ? mix(vec3(.46,.44,.41), diffuseColor.rgb, .25)*rt*1.9 : mix(vec3(.42,.45,.50), diffuseColor.rgb, .5)*rt*1.5; }
+        if (vBN.y > .95 && roofL > .5) { // parapet, its shadow, water stains and roof patches
+          float e = min(vSz.x*.5-abs(vB.x), vSz.z*.5-abs(vB.z)), w = max(.7, fd*.0011); vec2 pc = floor(vB.xz/7.5+vR*31.); diffuseColor.rgb *= mix(1., .62+.55*hb(pc), .55); diffuseColor.rgb *= mix(.55, 1., smoothstep(w, w+2.6, e)); diffuseColor.rgb = mix(vec3(.60,.57,.53)*(.75+.4*vR), diffuseColor.rgb, step(w, e)); }
         diffuseColor.rgb *= 1.-.22*uWet;`)
       .replace('#include <opaque_fragment>', 'outgoingLight += extra;\n#include <opaque_fragment>');
   };
@@ -226,7 +228,8 @@ export function buildScenery(scene: THREE.Scene, density: number) {
   const low = new Scatter(cube, bMat, 24000), tall = new Scatter(cube, bMat, 90000);
   const hash = new Map<number, number[]>(); // obstacle grid
   const obstacle = (x: number, z: number, hw: number, top: number) => { const k = Math.floor(x / 220) * 4096 + Math.floor(z / 220); const a = hash.get(k) ?? []; a.push(x, z, hw, top); hash.set(k, a); };
-  const warm = ['#e6dccb', '#d8c6a8', '#c9ab8a', '#d9c6bd', '#c4c9ca', '#dcd8ce', '#cfae98', '#b3bbbc', '#e6e0d4', '#c49f80', '#bcc4b6', '#e0cf9f'];
+  const warm = ['#e2dcd0', '#d2c8b6', '#bfb09c', '#cfc6c0', '#c4c9ca', '#dcd9d2', '#c6b4a6', '#aeb6b8', '#e6e2da', '#b5a290', '#b9c0b5', '#d6ccb0'];
+  const street: number[] = [];
   const roofs = ['#4d6f93', '#8a6a58', '#977058', '#77838a', '#b39f82', '#5c8a92', '#8a5a4a', '#bdb39f'];
   const tank = new Scatter(new THREE.CylinderGeometry(0.5, 0.5, 1, 10).translate(0, 0.5, 0), new THREE.MeshLambertMaterial(), 3500, false);
   const G = 110;
@@ -253,6 +256,10 @@ export function buildScenery(scene: THREE.Scene, density: number) {
       col.set(slum ? roofs[(R() * roofs.length) | 0] : hub > 60 && R() < 0.5 ? ['#9fb6bf', '#b9c7cc', '#dfe3e4', '#8aa2b0'][(R() * 4) | 0] : warm[(R() * warm.length) | 0]);
       const glassy = hub > 60 && h > 60 && R() < 0.55, face = slum ? 25 : (glassy ? (R() * 3) | 0 : 3 + ((R() * 3) | 0)) + 10; (h > 55 ? tall : low).add(x + ox, y - 1, z + oz, w, h, l, 0, col, face);
       if (near && !slum && h < 70) { const c2 = col.clone(); low.add(x + ox + (R() - 0.5) * w * 0.5, y + h - 1, z + oz + (R() - 0.5) * l * 0.5, 5, 3.2, 4, 0, c2, 13); for (let q = 0; q < 2 + R() * 3; q++) tank.add(x + ox + (R() - 0.5) * w * 0.7, y + h - 1, z + oz + (R() - 0.5) * l * 0.7, 2, 2.1, 2, 0, tmp.set(R() < 0.7 ? '#17181a' : '#d9d9d4')); }
+      if (near && !slum && lots === 4) { // a lower wing, a shed or a shop front beside the block, and trees in the compound
+        const sx = k & 1 ? 1 : -1, sz = k & 2 ? 1 : -1; if (R() < 0.75) { const a = R() < 0.5, hh = Math.min(h, 4 + R() * 9); low.add(x + ox + (a ? -sx * (w * 0.5 + 3) : 0), y - 1, z + oz + (a ? 0 : -sz * (l * 0.5 + 3)), a ? 9 : w * (0.4 + R() * 0.5), hh, a ? l * (0.4 + R() * 0.5) : 9, 0, col.clone().multiplyScalar(0.85 + R() * 0.25), 13 + ((R() * 3) | 0)); }
+        for (let q = 0; q < 4; q++) if (R() < 0.62) { const side = R() < 0.5, r = R() * 44; street.push(x + sx * (side ? 45 : 4 + r), y, z + sz * (side ? 4 + r : 45)); }
+      }
       if (h > 25) obstacle(x + ox, z + oz, Math.max(w, l) / 2, y + h);
       if (h > 60 && R() < 0.7) tall.add(x + ox, y + h - 1, z + oz, w * 0.62, h * (0.12 + R() * 0.2), l * 0.62, 0, col.multiplyScalar(0.96), face);
       if (h > 120) tall.add(x + ox, y + h, z + oz, 1.6, h * 0.42, 1.6, 0, col.set('#c8c8c8'), 13);
@@ -286,6 +293,7 @@ export function buildScenery(scene: THREE.Scene, density: number) {
     const y = terrain(x, z); if (y < 1.2 || airportPad(x, z) > 0.3) continue; const g = Math.min(Math.abs(((x / 110) % 1 + 1) % 1 - 0.5), Math.abs(((z / 110) % 1 + 1) % 1 - 0.5)) * 110; const park = noise(x / 900, z / 900) > 0.55 || cityMask(x, z) < 0.45;
     if (d < 230) palm(x, y, z); else if (park ? g > 9 : g > 9 && g < 13) tree(x, y, z, 0.85);
   }
+  for (let i = 0; i < street.length; i += 3) if (R() < density) (R() < 0.18 ? palm : tree)(street[i], street[i + 1], street[i + 2], 0.8);
   houses.build(scene); trees.build(scene);
 
   seaLink(scene); landmarks(scene); const boats = fleet(scene, R);

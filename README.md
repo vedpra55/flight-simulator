@@ -1,8 +1,17 @@
 # Goa Bound
 
-A 3D flight simulator in Three.js. You are the captain of Jazz Airlines 427, an amber regional jet with 96 seats, and you fly it from Mumbai to Goa on a clear afternoon.
+A 3D flight simulator in Three.js. You are the captain of Jazz Airlines 427, an amber regional jet, on six short flights between Mumbai and Goa. Each takes three to five minutes and asks a little more of you.
 
-One flight, no levels: start the engines, talk to the tower, take off, cruise down the Konkan coast and land. It takes about 12 minutes. If you only want the hard part, choose **Practise the landing**.
+| Level | What happens |
+|---|---|
+| 1 First flight | Clear sky. Take off from Mumbai, land at Goa. |
+| 2 Monsoon | Cloud at 600 feet, a soaked runway, weak brakes. |
+| 3 Crosswind | A gusty evening. The wind pushes you sideways. |
+| 4 Engine failure | One engine quits on take-off. Turn back and land on the other. |
+| 5 Night storm | Lightning, and the wind can drop out from under you. |
+| 6 No engines | Both stop over the sea. Glide to Goa. |
+
+A safe landing unlocks the next level and earns up to three stars. After a crash you can carry on from the last checkpoint.
 
 ## Run it
 
@@ -18,29 +27,29 @@ npm run dev
 
 ## Fly it
 
-Maya, your first officer, shows the next step at the top left: which key, and the nose angle, flaps, speed and height to aim for. Green numbers are on target.
+The top of the screen shows one task at a time and the key for it. The middle shows a green tick when it is done, or a red cross with the reason and the fix. Put the white marker inside the amber ring.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
 | W / S | Nose down / up | Z | Autopilot |
-| A / D | Bank left / right | T | Autothrottle |
-| Q / E | Rudder | Enter | Answer the radio |
+| A / D | Bank left / right | T | Auto thrust |
+| Q / E | Rudder | I | Engines, restart |
 | R / F | Thrust up / down (F reverses on the ground) | C, 1–5 | Cameras |
-| V / X | Flaps down / up | N | Speed up time in cruise |
-| G | Landing gear | J | Skip to the approach |
-| B / Space | Spoilers / brakes | K | Guidance gates |
-| P / I / L | Parking brake / engines / lights | H / Esc | Hide display / pause |
+| V / X | Flaps down / up | J | Go around |
+| G | Landing gear | H | Hide display |
+| B / Space | Spoilers, air brakes / brakes | Esc | Pause |
+| P | Parking brake | | |
 
-A gamepad and touch controls work too.
+Gamepad and touch controls work too. If the game is slow, choose low quality in Settings.
 
 ## How it works
 
-- `src/sim`: flight model, autopilot, route and terrain. No graphics, so it can be tested on its own. The controls are fly-by-wire: the stick asks for a climb or a bank, and letting go holds it.
-- `src/world`, `src/craft`: sky, sea, land, airports, the jet, cabin and cockpit. Everything is generated in code; there are no model or texture files.
-- `src/director.ts`: the first officer, air traffic control, callouts and warnings.
-- `src/audio.ts`: engines, wind, chimes and the jazz trio, all synthesised.
+- `src/sim`: flight model, autopilot, routes and terrain. No graphics, so it can be tested on its own.
+- `src/levels.ts`, `src/director.ts`: weather, scenarios, tasks, warnings and radio.
+- `src/world`, `src/craft`: sky, sea, land, airports, the jet, cabin and cockpit. Shapes are generated in code and covered with photo textures from `src/assets`.
+- `src/audio.ts`: engines, rain, wind, alarms and the jazz trio, all synthesised.
 
-The route is compressed to 88 km, and both airports are simplified. It is a game, not a training tool.
+The distances are compressed and both airports are simplified. It is a game, not a training tool.
 
 ## Tests
 
@@ -48,4 +57,8 @@ The route is compressed to 88 km, and both airports are simplified. It is a game
 npm test
 ```
 
-`npm test` flies the route without graphics. After a build, `node tests/play.mjs full` plays the real game with key presses only, and `node tests/shots.mjs <folder> <views>` takes screenshots.
+`npm test` flies every level without graphics, once well and once badly. After a build, `node tests/play.mjs 1 good` or `node tests/play.mjs 1 bad` plays a level in the real game with key presses only, and `node tests/shots.mjs <folder> <names>` takes screenshots.
+
+## Credits
+
+Photo textures and scanned trees: [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com), CC0. People: [MakeHuman](http://www.makehumancommunity.org) base meshes and clothes, CC0. Water normals: [three.js](https://threejs.org) examples, MIT.

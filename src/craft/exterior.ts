@@ -204,9 +204,9 @@ export class Exterior {
     this.gear(dark, steel);
     // lights
     if (!Exterior.glow) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!; const q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, '#fff'); q.addColorStop(0.2, 'rgba(255,255,255,.7)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); Exterior.glow = new THREE.CanvasTexture(c); }
-    const sprite = (x: number, y: number, z: number, c: string, k: number, size: number, l: THREE.Sprite[]) => { const m = new THREE.SpriteMaterial({ map: Exterior.glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }); m.color.set(c).multiplyScalar(k); const s = new THREE.Sprite(m); s.position.set(x, y, z); s.scale.setScalar(size); R.add(s); l.push(s); };
+    const sprite = (x: number, y: number, z: number, c: string, k: number, size: number, l: THREE.Sprite[]) => { const m = new THREE.SpriteMaterial({ map: Exterior.glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }); m.color.set(c).multiplyScalar(k); const s = new THREE.Sprite(m); s.position.set(x, y, z); s.scale.setScalar(size); s.onBeforeRender = (_r, _s, cam) => { const e = s.matrixWorld.elements, c = cam.matrixWorld.elements, d = Math.hypot(e[12] - c[12], e[13] - c[13], e[14] - c[14]); m.opacity = this.lum * smooth(4, 42, d); }; R.add(s); l.push(s); };
     sprite(-14.3, 0.3, 3.55, '#ff2a1c', 4, 0.8, this.nav); sprite(14.3, 0.3, 3.55, '#22ff66', 4, 0.8, this.nav);
-    sprite(-14.4, 0.3, 4.6, '#ffffff', 9, 2.4, this.strobe); sprite(14.4, 0.3, 4.6, '#ffffff', 9, 2.4, this.strobe); sprite(0, 1.4, 18.3, '#ffffff', 7, 1.6, this.strobe);
+    sprite(-14.4, 0.3, 4.6, '#ffffff', 5, 1.5, this.strobe); sprite(14.4, 0.3, 4.6, '#ffffff', 5, 1.5, this.strobe); sprite(0, 1.4, 18.3, '#ffffff', 4, 1.1, this.strobe);
     sprite(0, 1.8, 1, '#ff3322', 6, 1.5, this.beacon); sprite(0, -2.1, 1, '#ff3322', 6, 1.5, this.beacon);
     sprite(-1.75, -1.0, -3.2, '#fff4d8', 6, 1.8, this.land); sprite(1.75, -1.0, -3.2, '#fff4d8', 6, 1.8, this.land); sprite(0, -2.2, -13.3, '#fff4d8', 5, 1.2, this.land);
   }
@@ -234,7 +234,7 @@ export class Exterior {
     this.ail[0].rotation.x = lerp(this.ail[0].rotation.x, roll * 0.35, dt * 8); this.ail[1].rotation.x = lerp(this.ail[1].rotation.x, -roll * 0.35, dt * 8);
     this.elev.forEach(e => (e.rotation.x = lerp(e.rotation.x, -pit * 0.35, dt * 8))); this.rud.rotation.y = lerp(this.rud.rotation.y, a.yawIn * 0.35, dt * 8);
     this.spoil.forEach((s, i) => { const inRoll = i < 4 ? Math.max(0, -roll) : Math.max(0, roll); s.rotation.x = -Math.max(a.spoilerPos * 0.95, a.onGround ? 0 : inRoll * 0.18); });
-    this.fans.forEach((q, i) => (q.rotation.z -= Math.min(a.n1[i] * 46, 21) * dt)); this.blurM.opacity = smooth(0.12, 0.45, Math.max(a.n1[0], a.n1[1])) * 0.5; const lum = lerp(0.10, 1, Math.max(GL.uNight.value, GL.uOv.value * 0.6)); if (lum !== this.lum) { this.lum = lum; for (const l of [this.nav, this.land, this.strobe, this.beacon]) l.forEach(q => (q.material.opacity = lum)); }
+    this.fans.forEach((q, i) => (q.rotation.z -= Math.min(a.n1[i] * 46, 21) * dt)); this.blurM.opacity = smooth(0.12, 0.45, Math.max(a.n1[0], a.n1[1])) * 0.5; const lum = lerp(0.10, 1, Math.max(GL.uNight.value, GL.uOv.value * 0.3)); if (lum !== this.lum) { this.lum = lum; for (const l of [this.nav, this.land, this.strobe, this.beacon]) l.forEach(q => (q.material.opacity = lum)); }
     this.legs.forEach((l, i) => { const g = a.gearPos; l.g.visible = g > 0.03; const e = smooth(0, 1, g);
       if (l.nose) l.g.rotation.x = -(1 - e) * 1.65; else l.g.rotation.z = -(1 - e) * 1.5 * l.side;
       l.strut.position.y = Math.min(0.42, a.legs[i].comp); if (l.nose) l.strut.rotation.y = -a.steer; l.wheels.forEach(w => (w.rotation.x = -a.legs[i].wheel)); });

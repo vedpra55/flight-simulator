@@ -8,6 +8,9 @@ import { cityMask, clamp, landDist } from '../sim/terrain';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+const TOUCH: Record<string, string> = { W: 'the stick', S: 'the stick', A: 'the stick', D: 'the stick', Q: 'Rudder L', E: 'Rudder R', R: 'the thrust slider', F: 'the thrust slider', V: 'Flaps +', X: 'Flaps −', G: 'Gear', B: 'Spoilers', P: 'Park brake', I: 'Engines', Z: 'Autopilot', J: 'Go around' };
+/** Advice names keys; on a touch screen it names the buttons instead. */
+export const words = (t: string) => !document.body.classList.contains('touch') ? t : t.replace('Q or E', 'the rudder').replace('Tap A or D', 'Move the stick').replace('J to go around', 'Or go around').replace(/\b([WSADQERFVXGBPIZJ])(?= for\b)/g, (_, k) => TOUCH[k]).replace(/\b(with|Press|press|hold|Hold) ([WSADQERFVXGBPIZJ])\b/g, (_, v, k) => `${v} ${TOUCH[k]}`);
 export class Hud {
   private base: HTMLCanvasElement; private map = $<HTMLCanvasElement>('#map'); private sym = $<HTMLCanvasElement>('#sym'); private last = ''; private lastTitle = ''; private subs: { h: string; t: number }[] = []; private tick = 0;
   static X0 = -30000; static Z0 = -26000; static K = 1 / 100;
@@ -29,12 +32,12 @@ export class Hud {
   update(a: Aircraft, ap: Autopilot, dir: Director, cam: THREE.PerspectiveCamera, dt: number, symbology: boolean) {
     this.subs.forEach(s => (s.t -= dt)); const n = this.subs.length; this.subs = this.subs.filter(s => s.t > 0); if (n !== this.subs.length) this.drawSubs();
     this.symbols(a, ap, cam, symbology, dir.level.help);
-    this.busy -= dt; if (this.busy <= 0) { const q = this.queue.shift(), el = $('#feed'); if (q) { el.className = ''; void el.offsetWidth; $('#feed b').textContent = q[1]; $('#feed span').textContent = q[2] ?? ''; el.className = q[0] + ' on'; this.busy = q[0] === 'good' ? 1.3 : 2.6; } }
+    this.busy -= dt; if (this.busy <= 0) { const q = this.queue.shift(), el = $('#feed'); if (q) { el.className = ''; void el.offsetWidth; $('#feed b').textContent = q[1]; $('#feed span').textContent = words(q[2] ?? ''); el.className = q[0] + ' on'; this.busy = q[0] === 'good' ? 1.3 : 2.6; } }
     if (this.tick++ % 4) return;
     const k = a.onGround && a.gs < 12 ? a.gs / KT : a.ias / KT, ft = a.pos.y / FT, card = dir.card(), T = $('#task');
     T.style.visibility = card && !a.crashed ? 'visible' : 'hidden';
     if (card) {
-      const h = card.title + card.keys.join(); if (h !== this.last) { this.last = h; $('#task h2').textContent = card.title; $('#task p').textContent = card.why; $('#task .keys').innerHTML = card.keys.map(([x, l]) => `<span><kbd>${esc(x)}</kbd>${esc(l)}</span>`).join(''); }
+      const h = card.title + card.keys.join(); if (h !== this.last) { this.last = h; $('#task h2').textContent = card.title; $('#task p').textContent = words(card.why); $('#task .keys').innerHTML = card.keys.map(([x, l]) => `<span><kbd>${esc(x)}</kbd>${esc(l)}</span>`).join(''); }
       const b = $('#task .bar'); b.classList.toggle('off', card.progress === null); $('#task .bar i').style.width = (card.progress ?? 0) * 100 + '%'; T.classList.toggle('hot', card.urgent);
       if (card.title !== this.lastTitle) { this.lastTitle = card.title; T.classList.remove('pop'); void T.offsetWidth; T.classList.add('pop'); }
     }
@@ -48,7 +51,7 @@ export class Hud {
     ($('#iFlap .f') as unknown as SVGElement).style.transform = `rotate(${a.flapPos * 10}deg)`; $('#iFlap b').textContent = flapName(a.flapIdx); $('#iFlap').classList.toggle('act', Math.abs(a.flapIdx - a.flapPos) > 0.03);
     const mv = a.gearPos > 0.03 && a.gearPos < 0.97; $('#iGear').className = mv ? 'move' : a.gearPos > 0.5 ? 'down' : ''; $('#iGear b').textContent = mv ? 'moving' : a.gearPos > 0.5 ? 'down' : 'up';
     document.querySelectorAll<HTMLElement>('#iThr i').forEach((e, i) => { (e.firstElementChild as HTMLElement).style.height = a.n1[i] * 100 + '%'; e.className = a.failed[i] ? 'dead' : ''; }); $('#iThr').className = a.reverse ? 'rev' : ''; $('#iThr b').textContent = a.reverse ? 'rev' : a.dead ? 'none' : Math.round(a.throttle * 100) + '%';
-    const w = $('#warn'); if (dir.warning !== this.held) { this.held = dir.warning; w.classList.toggle('on', !!dir.warning); if (dir.warning) { const [x, y] = dir.warning.split('|'); $('#warn b').textContent = x; $('#warn span').textContent = y; } }
+    const w = $('#warn'); if (dir.warning !== this.held) { this.held = dir.warning; w.classList.toggle('on', !!dir.warning); if (dir.warning) { const [x, y] = dir.warning.split('|'); $('#warn b').textContent = x; $('#warn span').textContent = words(y); } }
     document.body.classList.toggle('danger', dir.danger > 0); if (dir.danger) document.body.style.setProperty('--d', String(dir.danger));
     this.drawMap(a, ap);
   }
