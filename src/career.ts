@@ -47,7 +47,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export function board(c: Career): Job[] {
   const R = rand(c.seed), pick = <T,>(l: T[]) => l[Math.floor(R() * l.length)], here = WAYS.filter(w => w.from === c.at);
-  if (c.flown === 0) return [{ kind: 'parcel', risk: 0, route: 'goa-palm', from: 'goa', to: 'palm', pay: 6000, title: 'The morning post', line: 'Your first job. Calm air, short hop.', brief: 'One sack of letters for Palm Strip, a short runway behind the beach. Maya talks you through the whole flight.', event: null }];
+  if (c.flown === 0) return [{ kind: 'parcel', risk: 0, route: 'goa-palm', from: 'goa', to: 'palm', pay: 6000, title: 'The morning post', line: 'Calm air, short hop', brief: 'One sack of letters for Palm Strip, a short runway behind the beach. Maya talks you through the whole flight.', event: null }];
   const used = new Set<string>(), jobs: Job[] = [];
   for (const risk of [0, 1, 2] as const) {
     const kinds: Kind[] = [...(['parcel', 'tour', 'drop'] as Kind[])].sort(() => R() - 0.5).sort((a, b) => +used.has(a) - +used.has(b)); let kind = kinds[0], ways = here.filter(w => (kind === 'tour' ? w.tour : kind === 'drop' ? w.low : !w.tour || w.low));
@@ -56,7 +56,7 @@ export function board(c: Career): Job[] {
     // anything can happen, but not the thing that happened last time
     const can = ALL.filter(e => (e === 'sick' ? kind === 'tour' : e === 'blocked' ? FIELDS[w.to].small : true)), rest = can.filter(e => !c.seen.slice(-2).includes(e)), event = c.flown < 2 && risk < 2 ? null : R() < [0.25, 0.5, 0.8][risk] ? pick(rest.length ? rest : can) : null;
     jobs.push({ kind, risk, route: w.route, from: w.from, to: w.to, pay, event, low: kind === 'drop' ? w.low : undefined,
-      title: kind === 'parcel' ? `${cap(thing)} to ${to}` : kind === 'tour' ? `Sightseeing to ${to}` : `Medicine drop, then ${to}`,
+      title: kind === 'parcel' ? cap(thing) : kind === 'tour' ? 'Sightseeing' : 'Medicine drop',
       line: ['Calm and clear', 'A gusty breeze', pick(['Rain and low cloud', 'Strong gusts at dusk', 'Night, and the wind is up'])][risk],
       brief: kind === 'parcel' ? `${to} is waiting for ${thing}.` : kind === 'tour' ? `${who} would like to see ${w.tour}. Fly gently and they will tip.` : `A village on the way needs medicine and has no runway. Fly low, drop the box on the smoke, then land at ${to}.` });
   }
@@ -64,12 +64,12 @@ export function board(c: Career): Job[] {
 }
 /** A job in the form the rest of the game understands. */
 export function jobLevel(j: Job, c: Career): Level {
-  const dest = FIELDS[j.to], first = c.flown === 0, h = dest.heading, side = (c.seed % 2 ? 1 : -1) * 50, sky = (j.line.startsWith('Rain') ? { time: 0.3, cover: 1, base: 1400, vis: 6000, rain: 0.7, wet: 1, grip: 0.6 } : j.line.startsWith('Night') ? { time: 0.9, night: 1, cover: 0.4, base: 4000, vis: 16000 } : { time: 0.95, cover: 0.5, base: 3500, vis: 22000 }) as Partial<Weather>;
+  const dest = FIELDS[j.to], first = c.flown === 0, h = dest.heading, side = (c.seed % 2 ? 1 : -1) * 50, sky = (j.line.startsWith('Rain') ? { time: 0.3, cover: 1, base: 1400, vis: 6000, rain: 0.7, wet: 1, grip: 0.6 } : j.line.startsWith('Night') ? { time: 0.9, night: 0.82, cover: 0.4, base: 4000, vis: 16000 } : { time: 0.95, cover: 0.5, base: 3500, vis: 22000 }) as Partial<Weather>;
   const w = j.risk === 0 ? wx({ time: first ? 0.12 : [0.1, 0.45, 0.75][c.seed % 3], from: (h + side / 3 + 360) % 360, kt: 4, gust: 1, turb: first ? 0.08 : 0.12 }) : j.risk === 1 ? wx({ time: [0.2, 0.6, 0.85][c.seed % 3], cover: 0.45, from: (h + side + 360) % 360, kt: 9, gust: 4, turb: 0.3, vis: 28000 }) : wx({ from: (h + side + 360) % 360, kt: 13, gust: 6, turb: 0.48, ...sky });
   const mid = j.kind === 'drop' ? ['drop', 'cruise'] : ['cruise'];
   return {
     n: 0, id: 'job', plane: 'prop', name: j.title, from: FIELDS[j.from].label, to: dest.label, line: j.line, icon: j.risk < 2 ? (j.risk ? 'wind' : 'sun') : w.rain ? 'rain' : w.night ? 'storm' : 'wind', fail: null, help: 3, minutes: '4 min', job: j,
-    brief: j.brief, tips: first ? ['Raise the nose with S at 55 knots', 'She is light: small, short taps', 'Close the throttle just above the runway'] : j.kind === 'drop' ? ['Put the cross on the smoke, then press Enter', 'Lower and slower is more accurate'] : j.kind === 'tour' ? ['Turn gently, they are holding cameras'] : [],
+    brief: j.brief, tips: first ? ['Raise the nose with S at 55 knots', 'She is light: small, short taps', 'Close the throttle just above the runway'] : j.kind === 'drop' ? ['Two rings close in on the smoke', 'When they turn green, press Enter'] : j.kind === 'tour' ? ['Turn gently, they are holding cameras'] : [],
     wx: w, legs: [{ route: j.route, low: j.low, at: first ? 'gate' : 'lined', steps: [...(first ? ['start', 'flaps', 'park'] : []), 'power', 'roll', 'rotate', 'climb', 'up', ...mid, 'setup', 'full', 'final', 'flare', 'stop'] }],
   };
 }

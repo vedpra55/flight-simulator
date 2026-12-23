@@ -46,7 +46,7 @@ function hullBump() {
   const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t;
 }
 /** Years of oil, rain and hydraulic streaks, multiplied over the paint. */
-function grime(g: CanvasRenderingContext2D, W: number, H: number, k: number, streak: (R: () => number) => [number, number, number, number]) { const R = rng(29); g.save(); g.globalCompositeOperation = 'multiply'; for (let i = 0; i < k; i++) { const [x, y, dx, dy] = streak(R), q = g.createLinearGradient(x, y, x + dx, y + dy), a = 0.03 + R() * 0.10; q.addColorStop(0, `rgba(70,58,46,${a})`); q.addColorStop(1, 'rgba(70,58,46,0)'); g.strokeStyle = q; g.lineWidth = 1 + R() * 5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx, y + dy); g.stroke(); } g.restore(); void W; void H; }
+export function grime(g: CanvasRenderingContext2D, W: number, H: number, k: number, streak: (R: () => number) => [number, number, number, number]) { const R = rng(29); g.save(); g.globalCompositeOperation = 'multiply'; for (let i = 0; i < k; i++) { const [x, y, dx, dy] = streak(R), q = g.createLinearGradient(x, y, x + dx, y + dy), a = 0.03 + R() * 0.10; q.addColorStop(0, `rgba(70,58,46,${a})`); q.addColorStop(1, 'rgba(70,58,46,0)'); g.strokeStyle = q; g.lineWidth = 1 + R() * 5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx, y + dy); g.stroke(); } g.restore(); void W; void H; }
 /** Wing and tailplane skin seen from above: u = span, v = chordwise position in metres. */
 function wingMaps() {
   const W = 2048, H = 1024, mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d')!] as const; }, [c, g] = mk(), [b, h] = mk(), R = rng(17); g.fillStyle = '#969b9f'; g.fillRect(0, 0, W, H); h.fillStyle = '#808080'; h.fillRect(0, 0, W, H);
@@ -108,9 +108,9 @@ function finTexture() {
 }
 
 const FOIL = Array.from({ length: 17 }, (_, i) => { const x = 0.5 - 0.5 * Math.cos((i / 16) * Math.PI); return [x, Math.max(0, (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1015 * x ** 4) * 10)]; });
-interface Sec { p: THREE.Vector3; c: number; t: number }
+export interface Sec { p: THREE.Vector3; c: number; t: number }
 /** Loft an aerofoil through leading-edge sections. `n` is the thickness direction. */
-function loft(secs: Sec[], n: THREE.Vector3, uv?: (p: THREE.Vector3) => [number, number]) {
+export function loft(secs: Sec[], n: THREE.Vector3, uv?: (p: THREE.Vector3) => [number, number]) {
   const prof = [...FOIL.map(([x, y]) => [x, y]), ...FOIL.slice(1, -1).reverse().map(([x, y]) => [x, -y * 0.75])];
   const K = prof.length, P: number[] = [], U: number[] = [], I: number[] = [];
   for (const s of secs) for (let j = 0; j < K; j++) { const v = s.p.clone().addScaledVector(n, prof[j][1] * s.t * 0.5); v.z += prof[j][0] * s.c; P.push(v.x, v.y, v.z); const q = uv ? uv(v) : [Math.abs(s.p.x + (n.x > 0.5 ? s.p.y : 0)) / 15, prof[j][0]]; U.push(q[0], q[1]); }
@@ -123,7 +123,7 @@ const wingSecs = (s: number): Sec[] => [
   { p: V3(s * 9.4, -0.42, 1.05), c: 2.72, t: 0.32 }, { p: V3(s * 13.5, 0.02, 3.1), c: 1.62, t: 0.18 }, { p: V3(s * 14.1, 0.22, 3.5), c: 1.4, t: 0.14 }, { p: V3(s * 14.45, 0.7, 4.0), c: 1.1, t: 0.1 }, { p: V3(s * 14.75, 1.75, 4.95), c: 0.55, t: 0.05 },
 ];
 /** Trailing-edge panel hinged along a→b. Local +z trails aft. */
-function panel(a: THREE.Vector3, b: THREE.Vector3, chord: number, thick: number, mat: THREE.Material) {
+export function panel(a: THREE.Vector3, b: THREE.Vector3, chord: number, thick: number, mat: THREE.Material) {
   const pivot = new THREE.Group(); pivot.position.copy(a);
   const d = b.clone().sub(a), L = d.length(); const flip = d.x < 0;
   const xa = d.clone().normalize().multiplyScalar(flip ? -1 : 1), ya = V3(0, 1, 0), za = new THREE.Vector3().crossVectors(xa, ya).normalize(); ya.crossVectors(za, xa);

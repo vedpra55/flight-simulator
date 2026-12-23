@@ -8,19 +8,19 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { G as GL, T } from '../assets';
 
 const box = (w: number, h: number, l: number, x = 0, y = 0, z = 0, rx = 0) => { const g = new THREE.BoxGeometry(w, h, l); if (rx) g.rotateX(rx); g.translate(x, y, z); return g; };
-const cv = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')!] as const; };
+export const cv = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')!] as const; };
 
-const rbox = (w: number, h: number, l: number, x = 0, y = 0, z = 0, rx = 0, r = 0.03, rz = 0) => { const g = new RoundedBoxGeometry(w, h, l, 2, Math.min(r, w / 2.01, h / 2.01, l / 2.01)); if (rz) g.rotateZ(rz); if (rx) g.rotateX(rx); g.translate(x, y, z); return g; };
-const rep = (t: THREE.Texture, size: number) => { const c = t.clone(); c.repeat.set(1 / size, 1 / size); c.needsUpdate = true; return c; };
-const mat = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.75, ...o });
-const paint = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) => { const [c, g] = cv(w, h); draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+export const rbox = (w: number, h: number, l: number, x = 0, y = 0, z = 0, rx = 0, r = 0.03, rz = 0) => { const g = new RoundedBoxGeometry(w, h, l, 2, Math.min(r, w / 2.01, h / 2.01, l / 2.01)); if (rz) g.rotateZ(rz); if (rx) g.rotateX(rx); g.translate(x, y, z); return g; };
+export const rep = (t: THREE.Texture, size: number) => { const c = t.clone(); c.repeat.set(1 / size, 1 / size); c.needsUpdate = true; return c; };
+export const mat = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.75, ...o });
+export const paint = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) => { const [c, g] = cv(w, h); draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 /** A flat panel with something drawn on it, facing +z before rotation. `glow` lights the print after dark. */
-function plate(w: number, h: number, t: THREE.Texture, glow: THREE.MeshStandardMaterial[] | null, rough = 0.6) { const m = mat({ map: t, roughness: rough }); if (glow) { m.emissive.set('#ffd9a8'); m.emissiveMap = t; m.emissiveIntensity = 0; glow.push(m); } const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); q.receiveShadow = true; return q; }
+export function plate(w: number, h: number, t: THREE.Texture, glow: THREE.MeshStandardMaterial[] | null, rough = 0.6) { const m = mat({ map: t, roughness: rough }); if (glow) { m.emissive.set('#ffd9a8'); m.emissiveMap = t; m.emissiveIntensity = 0; glow.push(m); } const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); q.receiveShadow = true; return q; }
 
 // ---------- people ----------
-const sway = { value: new THREE.Vector2() };
+export const sway = { value: new THREE.Vector2() };
 /** Scanned-skin people, seated. Heads look around and shoulders lean with the aircraft, all in the vertex shader. */
-function crowd(k: number, at: THREE.Matrix4[]) {
+export function crowd(k: number, at: THREE.Matrix4[]) {
   const { geo, map } = T.people[k], m = new THREE.MeshLambertMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide });
   m.onBeforeCompile = s => { s.uniforms.uT = GL.uT; s.uniforms.uSw = sway; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT; uniform vec2 uSw;').replace('#include <begin_vertex>', `#include <begin_vertex>
       float ph = instanceMatrix[3].x*3.1 + instanceMatrix[3].z*7.3, hd = smoothstep(.49,.60,position.y), up = max(position.y,0.);
@@ -184,20 +184,20 @@ export class Cockpit {
 }
 
 /** Rain on the glass: drops that act as tiny lenses, runs pushed up by the airflow, and two wipers clearing them. */
-function windscreen() {
-  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uT: GL.uT, uRain: { value: 0 }, uSpd: { value: 0.5 }, uSkyH: GL.uSkyH, uFlash: GL.uFlash, uNight: GL.uNight }, vertexShader: `#include <common>
+export function windscreen(o = new THREE.Vector3(0.12, -14.05, 1)) {
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uO: { value: o }, uT: GL.uT, uRain: { value: 0 }, uSpd: { value: 0.5 }, uSkyH: GL.uSkyH, uFlash: GL.uFlash, uNight: GL.uNight }, vertexShader: `#include <common>
     #include <logdepthbuf_pars_vertex>
     varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.);
     #include <logdepthbuf_vertex>
     }`, fragmentShader: `#include <common>
     #include <logdepthbuf_pars_fragment>
-    uniform float uT,uRain,uSpd,uNight,uFlash; uniform vec3 uSkyH; varying vec3 vL; vec2 vP;
+    uniform vec3 uO; uniform float uT,uRain,uSpd,uNight,uFlash; uniform vec3 uSkyH; varying vec3 vL; vec2 vP;
     vec3 h3(vec2 p){ vec3 q = vec3(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)),dot(p,vec2(419.2,371.9))); return fract(sin(q)*43758.5453); }
     vec3 lens(vec2 p, float s, float rate){ vec2 q = p*s, id = floor(q), f = fract(q)-.5; vec3 h = h3(id); float l = fract(uT*rate*(.5+h.z)+h.x*9.); id += floor(uT*rate*(.5+h.z)+h.x*9.)*7.; h = h3(id); vec2 c = (h.xy-.5)*.55; float r = (.07+.20*h.z*h.z)*smoothstep(0.,.05,l)*(1.-smoothstep(.55,1.,l)); vec2 d = (f-c)*vec2(1.,.82+.3*h.y); return vec3(d/max(r,.001), smoothstep(r,r*.75,length(d))*step(.35,h.x+uRain*.5)); }
     vec3 run(vec2 p, float s){ vec2 q = vec2(p.x*s, p.y*2.2); q.x += sin(p.y*11.+floor(q.x)*3.)*.16; float col = floor(q.x); vec3 h = h3(vec2(col,3.)); q.y -= uT*uSpd*(.8+1.6*h.y)+h.x*9.; float cell = floor(q.y); h = h3(vec2(col,cell)); vec2 f = vec2(fract(q.x)-.5-(h.x-.5)*.5, fract(q.y)); float w = .03+.05*h.z, tail = smoothstep(.15,.95,f.y)*smoothstep(1.,.96,f.y); float m = smoothstep(w,w*.4,abs(f.x))*tail*step(.5,h.y); return vec3(f.x/w, (f.y-.9)*3., m*.7); }
     void main(){
     #include <logdepthbuf_fragment>
-      vP = vec2(atan(vL.x/1.012, -(vL.z+14.05)/1.02)*1.25, (vL.y-.12)*1.107); vec4 o = vec4(0.); float ax = abs(vP.x);
+      vP = vec2(atan(vL.x/1.012, -(vL.z-uO.y)/1.02)*1.25, (vL.y-uO.x)*1.107*uO.z); vec4 o = vec4(0.); float ax = abs(vP.x);
       if (uRain > .01) {
         float since = 9., T = 1.15 - .25*uRain; vec2 q = vec2(ax-.16, vP.y-.20); float L = length(q), a = atan(q.y, q.x)/1.9, inz = step(L,.80)*step(.10,L)*step(0.02,a)*step(a,.98), blade = 0.;
         if (ax < 1.03) { float t = mod(uT, T), t1 = acos(clamp(1.-2.*a,-1.,1.))/6.2832*T; if (inz > .5) since = min(mod(t-t1,T), mod(t+t1,T)); float now = .5-.5*cos(6.2832*t/T); float ang = now*1.9; vec2 dir = vec2(cos(ang),sin(ang)); float al = dot(q,dir), pe = abs(dot(q,vec2(-dir.y,dir.x))); blade = smoothstep(.013,.008,pe)*step(.0,al)*step(al,.80); }
@@ -209,12 +209,12 @@ function windscreen() {
       if (o.a < .004) discard; gl_FragColor = o; }` });
 }
 
-class Screen {
+export class Screen {
   c: HTMLCanvasElement; g: CanvasRenderingContext2D; tex: THREE.CanvasTexture; mat: THREE.MeshBasicMaterial;
   constructor(public w: number, public h: number) { [this.c, this.g] = cv(w, h); this.tex = new THREE.CanvasTexture(this.c); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8; this.mat = new THREE.MeshBasicMaterial({ map: this.tex, color: new THREE.Color(1.05, 1.05, 1.05) }); }
   done() { this.tex.needsUpdate = true; }
 }
-const F = (g: CanvasRenderingContext2D, s: number, w = 600) => (g.font = `${w} ${s}px "Barlow Condensed", sans-serif`);
+export const F = (g: CanvasRenderingContext2D, s: number, w = 600) => (g.font = `${w} ${s}px "Barlow Condensed", sans-serif`);
 
 function drawPFD(s: Screen, a: Aircraft, ap: Autopilot) {
   const g = s.g, W = s.w; g.fillStyle = '#05070a'; g.fillRect(0, 0, W, W); const cx = 256, cy = 236, k = 8.2; // px per degree

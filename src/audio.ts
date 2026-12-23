@@ -9,7 +9,7 @@ export class Sound {
   ctx: AudioContext | null = null; volume = 0.8; voices = true;
   private master!: GainNode; private world!: GainNode; private lp!: BiquadFilterNode; private musicBus!: GainNode; private noise!: AudioBuffer;
   private n: Record<string, { g: GainNode; f?: BiquadFilterNode; o?: OscillatorNode; o2?: OscillatorNode }> = {};
-  private seat: 'in' | 'out' | 'cabin' = 'in'; private musicOn = false; private nextBeat = 0; private beat = 0; private timer = 0; private stallT = 0; private seam = 0; private wipe = 0; private creak = 2; private drip = 0; /** 0 dry, 1 heavy */ rain = 0;
+  private lump!: OscillatorNode; private cough = 1; private coughT = 0; private seat: 'in' | 'out' | 'cabin' = 'in'; private musicOn = false; private nextBeat = 0; private beat = 0; private timer = 0; private stallT = 0; private seam = 0; private wipe = 0; private creak = 2; private drip = 0; /** 0 dry, 1 heavy */ rain = 0;
 
   init() {
     if (this.ctx) { this.ctx.resume(); return; }
@@ -22,6 +22,8 @@ export class Sound {
     nz('roar', 'lowpass', 300, 0.6); nz('hiss', 'bandpass', 2200, 0.5); nz('wind', 'bandpass', 700, 0.4); nz('rumble', 'lowpass', 90, 1.2); nz('gear', 'bandpass', 260, 0.7); nz('rev', 'bandpass', 480, 0.6); nz('sub', 'lowpass', 62, 0.9); nz('body', 'bandpass', 118, 1.1); nz('rain', 'highpass', 2600, 0.4); nz('drum', 'bandpass', 520, 0.6);
     const osc = (name: string, type: OscillatorType, det: number) => { const o = C.createOscillator(), o2 = C.createOscillator(), g = C.createGain(); o.type = o2.type = type; o2.detune.value = det; g.gain.value = 0; o.connect(g); o2.connect(g); g.connect(this.world); o.start(); o2.start(); this.n[name] = { g, o, o2 }; };
     osc('whine', 'triangle', 9); osc('buzz', 'sawtooth', -7); osc('motor', 'sawtooth', 12); osc('drone', 'sawtooth', 0); osc('drone2', 'triangle', 0);
+    // propeller: exhaust pulses, blade beat, and a slow lump that says there are only a few cylinders
+    { const g = C.createGain(), f = C.createBiquadFilter(), o = C.createOscillator(), o2 = C.createOscillator(), h = C.createGain(); f.type = 'lowpass'; f.Q.value = 0.9; o.type = 'sawtooth'; o2.type = 'square'; h.gain.value = 0.35; g.gain.value = 0; const am = C.createGain(), l = C.createOscillator(), lg = C.createGain(); lg.gain.value = 0.32; l.connect(lg).connect(am.gain); o.connect(am); o2.connect(h).connect(am); am.connect(f).connect(g).connect(this.world); o.start(); o2.start(); l.start(); this.n.prop = { g, f, o, o2 }; this.lump = l; } nz('air', 'bandpass', 420, 0.5);
   }
   setVolume(v: number) { this.volume = v; if (this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05); }
   setSeat(s: 'in' | 'out' | 'cabin') { this.seat = s; }
@@ -29,21 +31,22 @@ export class Sound {
 
   update(a: Aircraft, dt: number, dist: number) {
     if (!this.ctx) return; const t = this.ctx.currentTime, set = (p: AudioParam, v: number, k = 0.08) => p.setTargetAtTime(v, t, k);
-    const n = (a.n1[0] + a.n1[1]) / 2, dead = a.crashed ? 0 : 1, out = this.seat === 'out', q = clamp(a.ias / (250 * KT), 0, 1.4), far = out ? clamp(40 / Math.max(40, dist), 0.05, 1) : 1;
+    const small = a.p.id === 'prop', pn = a.n1[0], n = small ? 0 : (a.n1[0] + a.n1[1]) / 2, dead = a.crashed ? 0 : 1, out = this.seat === 'out', q = clamp(a.ias / ((small ? 150 : 250) * KT), 0, 1.4), far = out ? clamp(40 / Math.max(40, dist), 0.05, 1) : 1;
     set(this.lp.frequency, out ? 9000 * (0.25 + 0.75 * far) : this.seat === 'cabin' ? 900 : 1700, 0.15);
     set(this.n.roar.g.gain, dead * far * (n ** 2.4) * (out ? 1.25 : 0.62)); set(this.n.roar.f!.frequency, 140 + n * 620);
     set(this.n.hiss.g.gain, dead * far * (n ** 2) * (out ? 0.26 : 0.09)); set(this.n.hiss.f!.frequency, 900 + n * 2800);
     set(this.n.whine.g.gain, dead * far * smooth(0.02, 0.3, n) * (out ? 0.055 : 0.03)); set(this.n.whine.o!.frequency, 60 + n * 1750); set(this.n.whine.o2!.frequency, 62 + n * 1750);
     set(this.n.buzz.g.gain, dead * far * smooth(0.6, 1, n) * (out ? 0.05 : 0.045)); set(this.n.buzz.o!.frequency, 40 + n * 88); set(this.n.buzz.o2!.frequency, 40 + n * 88);
+    { const run = small && dead ? smooth(0.03, 0.2, pn) : 0, hz = (650 + pn * 1950) / 60 * 2; this.coughT -= dt; if (this.coughT < 0) { this.coughT = 0.05 + Math.random() * 0.12; this.cough = a.power < 1 ? 0.3 + Math.random() * 0.8 : 0.94 + Math.random() * 0.1; } const f = far * run * this.cough, p = this.n.prop; set(p.g.gain, f * (0.16 + pn * 0.3) * (out ? 0.8 : 0.62), 0.03); set(p.f!.frequency, (out ? 520 : 300) + pn * (out ? 1500 : 620)); set(p.o!.frequency, hz * (0.97 + this.cough * 0.03)); set(p.o2!.frequency, hz / 2); set(this.lump.frequency, hz / 4); set(this.n.air.g.gain, f * pn * (out ? 0.5 : 0.36)); set(this.n.air.f!.frequency, 260 + pn * 420); }
     // the weight of the thing: sub-bass thrust, airframe body tone, and two engines drifting in and out of beat
     const load = n ** 1.5, inn = out ? 0.8 : 1; set(this.n.sub.g.gain, dead * far * load * 3.4 * inn); set(this.n.sub.f!.frequency, 44 + n * 38); set(this.n.body.g.gain, dead * far * (load * 1.5 + q * 0.4) * inn); set(this.n.body.f!.frequency, 82 + n * 70);
-    a.n1.forEach((e, i) => { const d = i ? this.n.drone2 : this.n.drone; set(d.g.gain, dead * far * smooth(0.12, 0.7, e) * (i ? 0.16 : 0.05)); set(d.o!.frequency, 27 + e * 47); set(d.o2!.frequency, (27 + e * 47) * 2.004 + i * 0.9); });
+    a.n1.forEach((e0, i) => { const e = small ? 0 : e0, d = i ? this.n.drone2 : this.n.drone; set(d.g.gain, dead * far * smooth(0.12, 0.7, e) * (i ? 0.16 : 0.05)); set(d.o!.frequency, 27 + e * 47); set(d.o2!.frequency, (27 + e * 47) * 2.004 + i * 0.9); });
     const rn = this.rain * dead; set(this.n.rain.g.gain, rn * (out ? 0.05 : 0.055 + q * 0.09)); set(this.n.drum.g.gain, rn * (out ? 0.05 : 0.13 + q * 0.2) * (0.75 + Math.random() * 0.5)); 
     if (rn && !out) { this.wipe += dt; const T = 1.15 - 0.25 * this.rain; if (this.wipe > T / 2) { this.wipe -= T / 2; if (this.seat === 'in') { this.hit(0.3, 620, 0.10, 'bandpass', 1.4); this.hit(0.05, 210, 0.22, 'lowpass', 0.7, 0.3); } } this.drip -= dt; if (this.drip < 0) { this.drip = 0.03 + Math.random() * 0.09; this.hit(0.02, 2400 + Math.random() * 3200, 0.07 * rn, 'bandpass', 2); } }
     if (a.onGround && dead && a.gs > 4) { this.seam += a.gs * dt; if (this.seam > 15) { this.seam = 0; const v = clamp(a.gs / 70, 0.15, 1) * (out ? 0.25 * far : 0.6); this.hit(0.12, 95, v); this.hit(0.1, 85, v * 0.8, 'lowpass', 0.7, clamp(14 / a.gs, 0.05, 0.5)); } }
     this.creak -= dt * (0.4 + a.turb * 2.5 + Math.abs(a.downdraft) * 0.4 + Math.abs(a.nz - 1) * 4); if (this.creak < 0 && dead) { this.creak = 0.7 + Math.random() * 2.2; if (!out && !a.onGround) { this.hit(0.06, 300 + Math.random() * 500, 0.12, 'bandpass', 4); this.hit(0.16, 90, 0.4); } }
     set(this.n.wind.g.gain, dead * q * q * (out ? 0.16 : 0.42)); set(this.n.wind.f!.frequency, 380 + q * 800);
-    set(this.n.gear.g.gain, dead * a.gearPos * (a.onGround ? 0 : 1) * q * 0.75 + dead * a.spoilerPos * q * 0.6);
+    set(this.n.gear.g.gain, small ? 0 : dead * a.gearPos * (a.onGround ? 0 : 1) * q * 0.75 + dead * a.spoilerPos * q * 0.6);
     set(this.n.rumble.g.gain, dead * (a.onGround ? clamp(a.gs / 60, 0, 1) : 0) * 2.2 * (0.8 + Math.random() * 0.4)); set(this.n.rumble.f!.frequency, 50 + a.gs * 1.3);
     set(this.n.rev.g.gain, dead * (a.reverse && a.onGround ? 0.95 * n : 0));
     const mv = Math.abs(a.flapPos - a.flapIdx) > 0.02 || (a.gearPos > 0.02 && a.gearPos < 0.98); set(this.n.motor.g.gain, mv && dead ? (out ? 0.01 : 0.03) : 0, 0.05); set(this.n.motor.o!.frequency, 185 + (a.gearPos % 1) * 40); set(this.n.motor.o2!.frequency, 371);

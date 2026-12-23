@@ -50,7 +50,9 @@ export class Environment {
   ocean: THREE.Mesh; oceanMat: THREE.ShaderMaterial;
   cloudLit = new THREE.Color(); cloudShade = new THREE.Color();
   /** Set to a loudness when a thunderclap is due. */ thunder = 0;
-  private wx: Weather | null = null; private dens = 1 / 30000; private boltT = 4; private clap: { t: number; k: number }[] = []; private bolt: THREE.Mesh; private base = { hemi: 1, sun: 1 }; private white = 0;
+  /** 0 to 1: how much of the sky the fog hides */ bank = 0;
+  /** 1 is the weather as set; higher closes fog in around you */ haze = 1;
+  private wx: Weather | null = null; private dens = 1 / 30000; private clear = 1 / 30000; private boltT = 4; private clap: { t: number; k: number }[] = []; private bolt: THREE.Mesh; private base = { hemi: 1, sun: 1 }; private white = 0;
   private pmrem: THREE.PMREMGenerator; private envRT: THREE.WebGLRenderTarget | null = null; 
   private envScene = new THREE.Scene();
 
@@ -185,19 +187,21 @@ export class Environment {
     G.uOv.value = ov; G.uNight.value = n; G.uWet.value = w.wet; G.uFlash.value = 0; su.uWhite.value = 0;
     this.sun.color.copy(su.uSunC.value); this.base.sun = this.sun.intensity = num('i'); col('skyL', this.hemi.color); col('gndL', this.hemi.groundColor); this.base.hemi = this.hemi.intensity = num('h');
     G.uSunDir.value.copy(this.sunDir); G.uSunCol.value.copy(this.sun.color).multiplyScalar(this.sun.intensity / Math.PI); G.uAmb.value.copy(this.hemi.color).multiplyScalar(this.hemi.intensity / Math.PI); G.uAmbG.value.copy(this.hemi.groundColor).multiplyScalar(this.hemi.intensity / Math.PI); G.uSkyH.value.copy(su.uHor.value); G.uSkyZ.value.copy(su.uMid.value);
-    this.fog.color.copy(su.uHor.value); su.uFogC.value.copy(su.uHor.value); this.dens = w.vis > 15000 ? 1 / (30000 * Math.sqrt(w.vis / 38000)) : 1.9 / w.vis; this.fog.density = this.dens; col('cloud', this.cloudLit); col('shade', this.cloudShade);
+    this.fog.color.copy(su.uHor.value); su.uFogC.value.copy(su.uHor.value); this.haze = 1; this.bank = 0; this.clear = this.dens = w.vis > 15000 ? 1 / (30000 * Math.sqrt(w.vis / 38000)) : 1.9 / w.vis; this.fog.density = this.dens; col('cloud', this.cloudLit); col('shade', this.cloudShade);
     su.uDisc.value = 0; const rt = this.pmrem.fromScene(this.envScene, 0.02, 0.1, 100); su.uDisc.value = 1; this.scene.environment = rt.texture; this.envRT?.dispose(); this.envRT = rt; this.scene.environmentIntensity = 0.85; this.boltT = 3; this.clap = []; this.thunder = 0; this.flashT = 9; this.bolt.visible = false;
   }
+  /** How much haze it takes to see only `m` metres. */
+  need(m: number) { return 1.9 / m / this.clear; }
   private get fog() { return this.scene.fog as THREE.FogExp2; }
   private last = 0;
 
   private basis = new THREE.Matrix4(); private inv = new THREE.Matrix4(); private v = new THREE.Vector3();
   update(time: number, cam: THREE.Vector3, focus: THREE.Vector3, inside = false) {
-    const dt = Math.min(0.1, Math.max(0, time - this.last)); this.last = time; G.uT.value = time; this.skyMat.uniforms.uT.value = time; this.oceanMat.uniforms.uT.value = time; this.skyMat.uniforms.uAlt.value = 0.012; void inside;
+    this.dens = this.clear * this.haze; const dt = Math.min(0.1, Math.max(0, time - this.last)); this.last = time; G.uT.value = time; this.skyMat.uniforms.uT.value = time; this.oceanMat.uniforms.uT.value = time; this.skyMat.uniforms.uAlt.value = 0.012; void inside;
     this.ocean.position.set(Math.round(cam.x / 1000) * 1000, 0, Math.round(cam.z / 1000) * 1000);
     const w = this.wx; if (w) {
       // climbing into a solid deck wraps the aircraft in cloud, thicker and thinner as it goes by
-      const b = w.base * FT, k = w.cover > 0.9 ? smooth(b - 90, b + 35, cam.y) : 0, gap = 0.5 + 0.5 * Math.sin(time * 0.33 + Math.sin(time * 0.13) * 3); this.white += (k - this.white) * Math.min(1, dt * 2.5 + (dt ? 0 : 1)); this.fog.density = lerp(this.dens, 1 / lerp(130, 420, gap), this.white); this.skyMat.uniforms.uWhite.value = this.white * lerp(1, 0.86, gap);
+      const b = w.base * FT, cloud = w.cover > 0.9 ? smooth(b - 90, b + 35, cam.y) : 0, gap = 0.5 + 0.5 * Math.sin(time * 0.33 + Math.sin(time * 0.13) * 3); this.white += (cloud - this.white) * Math.min(1, dt * 2.5 + (dt ? 0 : 1)); this.fog.density = lerp(this.dens, 1 / lerp(130, 420, gap), this.white); this.skyMat.uniforms.uWhite.value = Math.max(this.white * lerp(1, 0.86, gap), this.bank);
       if (w.storm && dt) { this.boltT -= dt; if (this.boltT < 0) { this.boltT = 4 + Math.random() * 8; this.strike(cam); } }
       this.flashT += dt; const f = this.flashT < 0.09 ? 1 : this.flashT < 0.15 ? 0.15 : this.flashT < 0.24 ? 0.8 : this.flashT < 0.6 ? 0.45 * (1 - (this.flashT - 0.24) / 0.36) : 0; G.uFlash.value = f * this.flashK; this.bolt.visible = f > 0.1 && this.white < 0.6;
       this.hemi.intensity = this.base.hemi + G.uFlash.value * 1.5; G.uAmb.value.copy(this.hemi.color).multiplyScalar(this.hemi.intensity / Math.PI); for (const c of this.clap) { c.t -= dt; if (c.t <= 0) { this.thunder = c.k; } } if (this.clap.length) this.clap = this.clap.filter(c => c.t > 0);

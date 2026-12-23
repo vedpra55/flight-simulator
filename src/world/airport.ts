@@ -7,7 +7,7 @@ import { G as GL, T } from '../assets';
 const canvas = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')!] as const; };
 
 /** Photographed asphalt, with cracks, patches and seams, laid down before any paint. `len` metres run up the canvas. */
-function asphaltBase(g: CanvasRenderingContext2D, cw: number, ch: number, W: number, len: number, R: () => number) {
+export function asphaltBase(g: CanvasRenderingContext2D, cw: number, ch: number, W: number, len: number, R: () => number) {
   const w = cw / W, m = ch / len; for (let y = 0; y < len; y += 28) for (let x = 0; x < W; x += 28) { g.save(); g.translate((x + 14) * w, (y + 14) * m); g.rotate(((R() * 2) | 0) * Math.PI); g.drawImage(T.asphaltImg, -14 * w - 1, -14 * m - 1, 28 * w + 2, 28 * m + 2); g.restore(); }
   g.fillStyle = 'rgba(52,50,50,.52)'; g.fillRect(0, 0, cw, ch);
   for (let i = 0; i < len / 9; i++) { g.fillStyle = R() < 0.6 ? `rgba(24,24,27,${0.08 + R() * 0.16})` : `rgba(150,148,142,${0.04 + R() * 0.07})`; const lw = 3 + R() * 11; g.fillRect(((R() * (W / 7)) | 0) * 7 * w, R() * ch, lw * w, (4 + R() * 36) * m); }
@@ -15,8 +15,8 @@ function asphaltBase(g: CanvasRenderingContext2D, cw: number, ch: number, W: num
   for (let i = 0; i < len / 6; i++) { let x = R() * cw, y = R() * ch; g.strokeStyle = `rgba(10,10,12,${0.3 + R() * 0.4})`; g.lineWidth = (0.05 + R() * 0.09) * w; g.beginPath(); g.moveTo(x, y); const v = R() < 0.6; for (let k = 0; k < 7; k++) { x += (v ? (R() - 0.5) * 1.2 : (R() - 0.3) * 4) * w; y += (v ? R() * 6 : (R() - 0.5) * 3) * m; g.lineTo(x, y); } g.stroke(); }
 }
 /** Chip and scuff the fresh paint. */
-function wear(g: CanvasRenderingContext2D, cw: number, ch: number, w: number, m: number, R: () => number, n: number) { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(62,60,60,${0.12 + R() * 0.3})`; g.fillRect(R() * cw, R() * ch, (0.1 + R() * 0.9) * w, (0.2 + R() * 3.5) * m); } }
-const finish = (c: HTMLCanvasElement) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t; };
+export function wear(g: CanvasRenderingContext2D, cw: number, ch: number, w: number, m: number, R: () => number, n: number) { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(62,60,60,${0.12 + R() * 0.3})`; g.fillRect(R() * cw, R() * ch, (0.1 + R() * 0.9) * w, (0.2 + R() * 3.5) * m); } }
+export const finish = (c: HTMLCanvasElement) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t; };
 /** Paint one end of the runway: 900 m of real ICAO-style markings. */
 function endTexture(ident: string, W: number, used: number) {
   const cw = 1024, ch = 4096, [c, g] = canvas(cw, ch), m = ch / 900, w = cw / W, R = rng(ident.charCodeAt(0)), white = 'rgba(226,224,214,.93)', C = W / 2; asphaltBase(g, cw, ch, W, 900, R);
@@ -50,6 +50,15 @@ export function paved(o: THREE.MeshStandardMaterialParameters, grain = 9) {
   }; return mat;
 }
 
+/** Runway lights: soft glowing dots that never shrink to nothing. */
+export function points(p: number[], c: number[], size: number) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  const [cv, x] = canvas(32, 32); const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, '#fff'); gr.addColorStop(0.3, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+  const m = new THREE.PointsMaterial({ size, sizeAttenuation: true, vertexColors: true, map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_PointSize = clamp(gl_PointSize, 2.0, 26.0);\n#include <logdepthbuf_vertex>'); };
+  m.color.setScalar(1.7);
+  return new THREE.Points(g, m);
+}
 export class Airport {
   group = new THREE.Group();
   private papi: { m: THREE.Mesh[]; p: { x: number; z: number } }[] = []; private sock: THREE.Object3D; private lamps!: THREE.PointsMaterial;
@@ -110,21 +119,13 @@ export class Airport {
     for (const e of ends) { for (let i = 1; i <= 12; i++) for (let k = -2; k <= 2; k++) { add(k * 2, e * (H + 60 + i * 30), '#fff1c4', 1); if (i === 10) { add(k * 2 - 12, e * (H + 360), '#fff1c4', 1); add(k * 2 + 12, e * (H + 360), '#fff1c4', 1); } } const q: number[] = []; for (let i = 0; i < 10; i++) q.push(0, 1.4, e * (H + 90 + i * 33)); sp.push(q); }
     for (let z = -H + 30; z < H; z += 30) add(0, z, z < -H + 900 && Math.round(z / 30) % 2 ? '#ff5a4a' : '#fff2dc', 0.12); for (const e of ends) for (let z = 40; z < 900; z += 40) for (const q of [-1, 1]) for (let k = 0; k < 3; k++) add(q * (10 + k * 1.5), e * (H - z), '#fff2dc', 0.12); // centreline and touchdown zone
     for (let i = 0; i < 8; i++) for (let k = -2; k <= 2; k++) add(-511, -300 + i * 87 + k, '#ffe9c4', 24);
-    const pt = this.points(lp, lc, 3.4); G.add(pt); this.lamps = pt.material as THREE.PointsMaterial;
-    for (const q of sp) { const s = this.points(q, q.map(() => 1), 11); G.add(s); this.strobes.push(s); }
+    const pt = points(lp, lc, 3.4); G.add(pt); this.lamps = pt.material as THREE.PointsMaterial;
+    for (const q of sp) { const s = points(q, q.map(() => 1), 11); G.add(s); this.strobes.push(s); }
     const box4 = new THREE.BoxGeometry(1.6, 1, 1.2); for (const e of ends) { const l: THREE.Mesh[] = []; for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(1.5, 10, 8), new THREE.MeshBasicMaterial({ fog: false })); m.position.set(e * (-W / 2 - 16 - (3 - i) * 9), 1.2, e * (H - TDZ)); G.add(m); l.push(m); const b = new THREE.Mesh(box4, lam({ color: '#e07a3a' })); b.position.copy(m.position); b.position.y = 0.6; b.position.z += -e * 1.4; G.add(b); } const p = l[0].position, h = r.heading * DEG; this.papi.push({ m: l, p: { x: r.cx - p.z * Math.sin(h) + 0 * p.x, z: r.cz + p.z * Math.cos(h) } }); }
     // windsock
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 7, 6), lam({ color: '#ffffff' })); pole.position.set(W / 2 + 45, 3.5, H - 380); G.add(pole);
     this.sock = new THREE.Group(); for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(0.75 - i * 0.09, 0.66 - i * 0.09, 1.3, 10, 1, true), lam({ color: i % 2 ? '#ffffff' : '#ff6a2b', side: THREE.DoubleSide })); s.rotation.x = Math.PI / 2; s.position.z = 0.65 + i * 1.3; this.sock.add(s); } this.sock.position.set(W / 2 + 45, 7, H - 380); G.add(this.sock);
     scene.add(G);
-  }
-  private points(p: number[], c: number[], size: number) {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-    const [cv, x] = canvas(32, 32); const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, '#fff'); gr.addColorStop(0.3, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
-    const m = new THREE.PointsMaterial({ size, sizeAttenuation: true, vertexColors: true, map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
-    m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_PointSize = clamp(gl_PointSize, 2.0, 26.0);\n#include <logdepthbuf_vertex>'); };
-    m.color.setScalar(1.7);
-    return new THREE.Points(g, m);
   }
   private v = new THREE.Vector3();
   update(t: number, cam: THREE.Vector3) {
