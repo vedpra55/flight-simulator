@@ -53,7 +53,7 @@ export class Hud {
     tape('#alt', ft, A, 700, Math.round(ft < 1000 ? ft : Math.round(ft / 10) * 10).toLocaleString('en-IN'), ft > A + 190 ? `go down to ${(Math.round(A / 50) * 50).toLocaleString('en-IN')}` : ft < A - 190 ? `climb to ${(Math.round(A / 50) * 50).toLocaleString('en-IN')}` : '');
     const d = Math.max(0, S_END - ap.s) / 1000; $('#next').textContent = a.touchdowns.length ? '' : `${dir.level.legs[dir.leg].route === 'dep' ? '' : `${DEST.name === 'VOGO' ? 'Goa' : 'Mumbai'} runway ${DEST.ident} · ${d.toFixed(1)} km`}${ap.on ? ' · autopilot' : this.tryNo > 1 ? ` · try ${this.tryNo} of ${TRIES}` : ''}`;
     // pictures
-    ($('#iFlap .f') as unknown as SVGElement).style.transform = `rotate(${a.flapPos * 10}deg)`; $('#iFlap b').textContent = flapName(a.flapIdx); $('#iFlap').classList.toggle('act', Math.abs(a.flapIdx - a.flapPos) > 0.03);
+    ($('#iFlap .f') as unknown as SVGElement).style.transform = `rotate(${a.flapPos * 10}deg)`; $('#iFlap b').textContent = flapName(a); $('#iFlap').classList.toggle('act', Math.abs(a.flapIdx - a.flapPos) > 0.03);
     const mv = a.gearPos > 0.03 && a.gearPos < 0.97; $('#iGear').className = mv ? 'move' : a.gearPos > 0.5 ? 'down' : ''; $('#iGear b').textContent = mv ? 'moving' : a.gearPos > 0.5 ? 'down' : 'up';
     document.querySelectorAll<HTMLElement>('#iThr i').forEach((e, i) => { (e.firstElementChild as HTMLElement).style.height = a.n1[i] * 100 + '%'; e.className = a.failed[i] ? 'dead' : ''; }); $('#iThr').className = a.reverse ? 'rev' : ''; $('#iThr b').textContent = a.reverse ? 'rev' : a.dead ? 'none' : Math.round(a.throttle * 100) + '%';
     // levers show themselves only while they move or while the task is about them

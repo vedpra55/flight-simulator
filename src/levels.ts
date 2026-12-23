@@ -1,6 +1,9 @@
 import type { Aircraft } from './sim/aircraft';
 import type { Autopilot } from './sim/autopilot';
-import { DEG, KT, PATH, RouteId, S_END, altAt, setRoute, spdAt } from './sim/layout';
+import { DEG, FROM, FT, KT, PATH, ROUTE, RouteId, S_END, altAt, setRoute, spdAt } from './sim/layout';
+import { PLANES } from './sim/planes';
+import { ground, smooth } from './sim/terrain';
+import type { Job } from './career';
 
 /** What the sky is doing. The renderer, the sound and the flight model all read the same numbers. */
 export interface Weather {
@@ -14,13 +17,14 @@ export interface Weather {
   turb: number; grip: number;
 }
 export type Fail = 'right' | 'both' | null;
-interface Leg { route: RouteId; at: 'gate' | 'lined' | 'air'; flap?: number; kt?: number; time?: number; steps: string[] }
+interface Leg { route: RouteId; /** where along the way to fly low for a drop, 0 to 1 */ low?: number; at: 'gate' | 'lined' | 'air'; flap?: number; kt?: number; time?: number; steps: string[] }
 export interface Level {
   n: number; id: string; name: string; from: string; to: string; line: string; brief: string; tips: string[]; icon: 'sun' | 'rain' | 'wind' | 'engine' | 'storm' | 'glide';
   wx: Weather; legs: Leg[]; fail: Fail; shear?: boolean;
+  plane?: 'jet' | 'prop'; job?: Job;
   /** 3 shows everything, 0 leaves it to you */ help: number; minutes: string;
 }
-const wx = (o: Partial<Weather>): Weather => ({ time: 0.1, night: 0, cover: 0.25, base: 4000, vis: 38000, rain: 0, storm: false, wet: 0, from: 270, kt: 4, gust: 1, turb: 0.05, grip: 1, ...o });
+export const wx = (o: Partial<Weather>): Weather => ({ time: 0.1, night: 0, cover: 0.25, base: 4000, vis: 38000, rain: 0, storm: false, wet: 0, from: 270, kt: 4, gust: 1, turb: 0.05, grip: 1, ...o });
 const LAND = ['gear', 'flap5', 'full', 'arm', 'final', 'flare', 'stop'];
 
 /** Landings you may attempt before the flight is over. */
@@ -64,23 +68,30 @@ export const LEVELS: Level[] = [
   },
 ];
 
-/** Put the jet at the start of a leg, with the level's weather acting on it. */
+/** Where the box should land, for a drop job. */
+export const TARGET = { x: 0, y: 0, z: 0, s: 0, on: false };
+/** Lay out the route, with a low pass over the drop if there is one. */
+function plot(g: Leg) {
+  TARGET.on = g.low !== undefined; if (!TARGET.on) return setRoute(g.route); setRoute(g.route); const s = g.low! * S_END, p = PATH.reduce((b, q) => (Math.abs(q.s - s) < Math.abs(b.s - s) ? q : b)); Object.assign(TARGET, { x: p.x, z: p.z, s: p.s, y: ground(p.x, p.z) });
+  const low = TARGET.y / FT + 420; setRoute(g.route, t => { const at = (d: number) => { let i = 1; while (i < t.length - 1 && t[i][0] < d) i++; const [a, u] = t[i - 1], [b, v] = t[i]; return u + (v - u) * Math.max(0, Math.min(1, (d - a) / (b - a))); }, k = (d: number) => smooth(450, 2300, Math.abs(d - s)), out = t.map(q => [...q] as [number, number]); for (let d = s - 2400; d <= s + 2400; d += 200) out.push([d, low + (at(d) - low) * k(d)]); return out.filter(q => q[0] <= s - 2400 || q[0] >= s + 2400 || Math.abs(((q[0] - s) / 200) % 1) < 1e-6).sort((a, b) => a[0] - b[0]); });
+}
+/** Put the plane at the start of a leg, with the level's weather acting on it. */
 export function startLeg(L: Level, k: number, a: Aircraft, ap: Autopilot) {
-  const g = L.legs[k]; setRoute(g.route); ap.on = ap.athr = false; a.ap = null; ap.idx = 0;
+  const g = L.legs[k], P = PLANES[L.plane ?? 'jet']; if (a.p !== P) a.become(P); plot(g); ap.on = ap.athr = false; a.ap = null; ap.idx = 0;
   if (g.at === 'air') {
     const p = PATH[2]; a.resetAir(p.x, p.z, altAt(p.s) + 9, Math.atan2(p.tx, -p.tz) / DEG, g.kt ?? spdAt(p.s), 0, g.flap ?? 0, false);
     a.throttle = 0.5; a.n1 = [0.62, 0.62]; setWind(L, a, 0); a.vel.add(a.wind);
   } else {
-    a.resetTakeoff(); if (g.at === 'lined') { a.engineOn = [true, true]; a.n1 = [0.24, 0.24]; a.flapIdx = a.flapPos = 2; a.parking = false; a.lights = true; }
+    a.resetTakeoff(FROM, ROUTE.start); if (g.at === 'lined') { a.engineOn = [true, true]; a.n1 = [0.24, 0.24]; a.flapIdx = a.flapPos = a.p.takeFlap; a.parking = false; a.lights = true; }
     setWind(L, a, 0);
   }
   a.grip = L.wx.grip; a.turb = L.wx.turb; a.gust = 0.25; ap.track(a);
 }
 /** Another go at the landing: already lined up, gear still to come. */
 export function startAgain(L: Level, k: number, a: Aircraft, ap: Autopilot) {
-  const g = L.legs[k]; setRoute(g.route); ap.on = ap.athr = false; const want = Math.max(300, S_END - 9300); ap.idx = PATH.findIndex(p => p.s > want); const p = PATH[ap.idx], one = L.fail === 'right', none = L.fail === 'both';
-  a.resetAir(p.x, p.z, altAt(p.s) + 9, Math.atan2(p.tx, -p.tz) / DEG, one ? 150 : none ? spdAt(p.s) : 175, 0, none ? 0 : 2, false); if (none) { a.failed = [true, true]; a.n1 = [0.08, 0.08]; a.throttle = 0; } else if (one) { a.failed = [false, true]; a.n1 = [0.9, 0.1]; a.throttle = 0.9; } else { a.throttle = 0.5; a.n1 = [0.62, 0.62]; }
-  setWind(L, a, 0); a.vel.add(a.wind); a.grip = L.wx.grip; a.turb = L.wx.turb; a.gust = 0.25; ap.track(a); return g.steps.indexOf(none ? 'glide' : 'gear');
+  const g = L.legs[k], prop = a.p.id === 'prop', hurt = a.power; plot(g); ap.on = ap.athr = false; const want = Math.max(300, S_END - (prop ? 3700 : 9300)); ap.idx = PATH.findIndex(p => p.s > want); const p = PATH[ap.idx], one = L.fail === 'right', none = L.fail === 'both';
+  a.resetAir(p.x, p.z, altAt(p.s) + 9, Math.atan2(p.tx, -p.tz) / DEG, one ? 150 : none ? spdAt(p.s) : a.p.vjoin, 0, none || prop ? 0 : 2, false); a.power = hurt; if (none) { a.failed = [true, true]; a.n1 = [0.08, 0.08]; a.throttle = 0; } else if (one) { a.failed = [false, true]; a.n1 = [0.9, 0.1]; a.throttle = 0.9; } else { a.throttle = 0.5; a.n1 = [0.62, 0.62]; }
+  setWind(L, a, 0); a.vel.add(a.wind); a.grip = L.wx.grip; a.turb = L.wx.turb; a.gust = 0.25; ap.track(a); return g.steps.indexOf(none ? 'glide' : prop ? 'setup' : 'gear');
 }
 /** Wind direction and speed, wandering as gusts come and go. */
 export function setWind(L: Level, a: Aircraft, t: number, extra = 0) {

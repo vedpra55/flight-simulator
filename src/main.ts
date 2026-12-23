@@ -112,7 +112,7 @@ function touched(t: Touchdown) {
 }
 const CAUSE: Record<CrashKind, [string, string]> = {
   water: ['In the water', 'You were too low over the sea. Keep two white and two red lights on the way in.'], hard: ['Too hard', 'The wheels hit at over 1,200 feet a minute. Raise the nose a little when the wheels are at 30 feet.'], gearup: ['Wheels up', 'The landing gear was not down. Press G when Maya asks.'],
-  wing: ['Wingtip strike', 'The bank was too steep near the ground. Level the wings before the runway.'], terrain: ['Off the runway', 'You ran out of runway or touched the ground early. Aim for the numbers and touch down in the first third.'], nose: ['Nose first', 'You pushed the nose down at touchdown. Hold it slightly up and let her settle.'], building: ['Hit a building', 'Stay over the runway line until you are above the city.'],
+  wing: ['Wingtip strike', 'The bank was too steep near the ground. Level the wings before the runway.'], terrain: ['Off the runway', 'You ran out of runway or touched the ground early. Aim for the numbers and touch down in the first third.'], nose: ['Nose first', 'You pushed the nose down at touchdown. Hold it slightly up and let her settle.'], building: ['Hit a building', 'Stay over the runway line until you are above the city.'], blocked: ['Hit the tractor', 'Something was on the runway. Press J to go around, and it will be gone next time.'],
 };
 function crash() {
   mode = 'crash'; endT = 0; slow = 0.22; setCam('chase'); snd[a.crashed === 'water' ? 'splash' : 'boom'](); fx.crash(a, []); craft.visible = false; shake = 2.2; hit = 1; ap.on = false; hud.clearSubs(); snd.hush(); document.body.classList.add('cine', 'crash');
@@ -126,7 +126,7 @@ function crashScreen() {
 /** What Maya says as you line up again, from how the last landing went wrong. */
 const LESSON: Record<CrashKind | 'long', string> = {
   hard: 'We came down too fast. Raise the nose when I call it.', water: 'We were too low. Stay up on the ring.', terrain: 'We touched outside the runway. Keep the marker on the numbers.', gearup: 'Wheels first this time. I will remind you.',
-  wing: 'We were leaning at touchdown. Wings level near the ground.', nose: 'Nose first. Hold it slightly up and let her settle.', building: 'We drifted off the line. Stay with the ring.', long: 'We were too high and flew past. Get down to the ring early.',
+  wing: 'We were leaning at touchdown. Wings level near the ground.', nose: 'Nose first. Hold it slightly up and let her settle.', building: 'We drifted off the line. Stay with the ring.', blocked: 'If anything is on the runway, press J and go around.', long: 'We were too high and flew past. Get down to the ring early.',
 };
 /** A landing did not work out: line up again with more help, or end the flight after the last try. */
 function reapproach(why: CrashKind | 'long') {

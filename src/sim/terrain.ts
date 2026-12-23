@@ -1,4 +1,4 @@
-import { FT, GOA, MUMBAI, Runway, toRunway } from './layout';
+import { FT, GOA, HILL, MUMBAI, PALM, RUNWAYS, Runway, toRunway } from './layout';
 
 // ---------- noise ----------
 function hash(ix: number, iz: number) {
@@ -63,7 +63,14 @@ function pad(r: Runway, x: number, z: number) {
   const dz = Math.max(0, p.across > 0 ? p.across - 260 : -p.across - 760);
   return 1 - smooth(0, 560, Math.hypot(dx, dz));
 }
-export const airportPad = (x: number, z: number) => Math.max(pad(MUMBAI, x, z), pad(GOA, x, z));
+/** The same for a village strip. `soft` is how far the ground takes to go back to its own shape. */
+function strip(r: Runway, x: number, z: number, soft = 130) {
+  if (Math.abs(x - r.cx) + Math.abs(z - r.cz) > 3200) return 0; const p = toRunway(r, x, z);
+  return 1 - smooth(0, soft, Math.hypot(Math.max(0, Math.abs(p.along) - r.length / 2 - 70), Math.max(0, p.across > 0 ? p.across - 40 : -p.across - 75)));
+}
+export const airportPad = (x: number, z: number) => Math.max(pad(MUMBAI, x, z), pad(GOA, x, z), strip(PALM, x, z), strip(HILL, x, z));
+/** Trees and houses keep out: the strip itself and the way in over each end. */
+export const stripClear = (x: number, z: number) => [PALM, HILL].every(r => { const p = toRunway(r, x, z), o = Math.max(0, Math.abs(p.along) - r.length / 2); return o > 420 || Math.abs(p.across) > 36 + o * 0.05 && !(o < 20 && p.across < 0 && p.across > -82 && Math.abs(p.along) < 150); });
 
 /** 1 in greater Mumbai, 0 elsewhere. */
 export const cityMask = (x: number, z: number) =>
@@ -93,13 +100,15 @@ export function terrain(x: number, z: number) {
   // flat ground for the airports, half a metre below the pavement
   const pm = pad(MUMBAI, x, z); if (pm > 0) h = lerp(h, MUMBAI.elev - 0.5, pm);
   const pg = pad(GOA, x, z); if (pg > 0) h = lerp(h, GOA.elev - 0.5, pg);
+  const pb = strip(PALM, x, z, 110); if (pb > 0) h = lerp(h, PALM.elev - 0.4, pb * smooth(20, 70, d));
+  const ph = strip(HILL, x, z, 900 + 330 * noise(x / 420, z / 420)); if (ph > 0) h = lerp(h, HILL.elev - 0.4, ph);
   return h;
 }
 
 export function onRunway(x: number, z: number): Runway | null {
-  for (const r of [MUMBAI, GOA]) {
+  for (const r of RUNWAYS) {
     const p = toRunway(r, x, z);
-    if (Math.abs(p.along) < r.length / 2 + 60 && Math.abs(p.across) < r.width / 2 + 4) return r;
+    if (Math.abs(p.along) < r.length / 2 + (r.small ? 10 : 60) && Math.abs(p.across) < r.width / 2 + 4) return r;
   }
   return null;
 }
@@ -109,13 +118,13 @@ export function ground(x: number, z: number) {
   if (r) return r.elev;
   let h = Math.max(0, terrain(x, z));
   // grass shoulder: ramp down from the tarmac instead of a kerb
-  for (const q of [MUMBAI, GOA]) if (Math.abs(x - q.cx) < 4000 && Math.abs(z - q.cz) < 4000) { const e = offEdge(q, x, z); if (e < 25) h = lerp(q.elev, h, e / 25); }
+  for (const q of RUNWAYS) if (Math.abs(x - q.cx) < 4000 && Math.abs(z - q.cz) < 4000) { const e = offEdge(q, x, z); if (e < 25) h = lerp(q.elev, h, e / 25); }
   return h;
 }
 /** Metres outside the paved edge of the nearest runway (0 on it). */
 function offEdge(r: Runway, x: number, z: number) {
   const p = toRunway(r, x, z);
-  return Math.hypot(Math.max(0, Math.abs(p.along) - r.length / 2 - 60), Math.max(0, Math.abs(p.across) - r.width / 2 - 4));
+  return Math.hypot(Math.max(0, Math.abs(p.along) - r.length / 2 - (r.small ? 10 : 60)), Math.max(0, Math.abs(p.across) - r.width / 2 - 4));
 }
 export const isWater = (x: number, z: number) => !onRunway(x, z) && terrain(x, z) <= 0;
 export { FT };

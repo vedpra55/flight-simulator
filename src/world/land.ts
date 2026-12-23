@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { G, T } from '../assets';
-import { FT, GOA, MUMBAI, WORLD_PATH, Runway, fromRunway, toRunway } from '../sim/layout';
-import { airportPad, cityMask, clamp, coastX, fbm, landDist, noise, rand2, rng, smooth, terrain } from '../sim/terrain';
+import { FT, GOA, HILL, MUMBAI, PALM, WORLD_PATH, Runway, fromRunway, toRunway } from '../sim/layout';
+import { airportPad, cityMask, clamp, coastX, fbm, landDist, noise, rand2, rng, smooth, stripClear, terrain } from '../sim/terrain';
 
 const c = (h: string) => new THREE.Color(h);
 const PAL = {
@@ -28,7 +28,7 @@ function groundAt(x: number, z: number, h: number, slope: number, out: THREE.Col
 const CHUNK = 3000;
 function cellSize(cx: number, cz: number) {
   const da = Math.min(Math.hypot(cx - MUMBAI.cx, cz - MUMBAI.cz), Math.hypot(cx - GOA.cx, cz - GOA.cz));
-  if (da < 5200) return 50;
+  if (da < 5200 || Math.min(Math.hypot(cx - PALM.cx, cz - PALM.cz), Math.hypot(cx - HILL.cx, cz - HILL.cz)) < 2600) return 50;
   if (da < 9500) return 75;
   let dr = Infinity; for (let i = 0; i < WORLD_PATH.length; i += 12) dr = Math.min(dr, Math.hypot(WORLD_PATH[i].x - cx, WORLD_PATH[i].z - cz));
   return dr < 11000 ? 125 : dr < 20000 ? 250 : 500;
@@ -278,8 +278,8 @@ export function buildScenery(scene: THREE.Scene, density: number) {
     const x = GOA.cx - 6500 + R() * 14000, z = GOA.cz - 10500 + R() * 20500;
     const d = landDist(x, z); if (d < 45) continue;
     const y = terrain(x, z); if (y < 1.2) continue;
-    if (airportPad(x, z) > 0.35 && !clear(GOA, x, z, 880)) continue;
-    const pad = airportPad(x, z); if (pad > 0.5) continue;
+    if (Math.hypot(x - GOA.cx, z - GOA.cz) < 4000 && airportPad(x, z) > 0.35 && !clear(GOA, x, z, 880)) continue;
+    const pad = airportPad(x, z); if (!stripClear(x, z)) continue; const nearStrip = Math.min(Math.hypot(x - PALM.cx, z - PALM.cz), Math.hypot(x - HILL.cx, z - HILL.cz)) < 900; if (pad > 0.5 && !nearStrip) continue;
     const rel = toRunway(GOA, x, z); if (Math.abs(rel.across) < 130 && Math.abs(rel.along) < GOA.length / 2 + 1100) continue;
     const village = noise(x / 1300 + 3, z / 1300), wood = fbm(x / 620, z / 620, 3) + smooth(25, 90, y) * 0.5;
     if (d < 420) { if (R() < 0.55) palm(x, y, z); else if (d > 150 && R() < 0.16) house(x, y, z); }
