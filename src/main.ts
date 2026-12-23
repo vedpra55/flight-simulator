@@ -6,7 +6,7 @@ import './style.css';
 import * as THREE from 'three';
 import { Aircraft, CrashKind, Touchdown } from './sim/aircraft';
 import { Autopilot } from './sim/autopilot';
-import { DEG, DEST, FROM, FT, GOA, HILL, KT, MUMBAI, PALM, PATH, S_END, altAt, spdAt } from './sim/layout';
+import { DEG, DEST, FROM, FT, GOA, HILL, KT, MUMBAI, PALM, PATH, S_END, altAt, spdAt, toRunway } from './sim/layout';
 import { type Level, LEVELS, loadSave, startAgain, startLeg, storeSave, unlocked, TARGET, TRIES } from './levels';
 import { clamp, ground, lerp, smooth } from './sim/terrain';
 import { Environment } from './world/env';
@@ -108,7 +108,7 @@ function openLevel(i: number) { lv = i; cur = LEVELS[i]; brief(); }
 function openJob(i: number) { lv = -1; cur = jobLevel(jobs[i], career); brief(); }
 function brief() {
   leg = 0; check = null; mode = 'brief'; common(); place(); happen.reset(); weather(0); $('#hud').hidden = true; setCam('chase'); orbit = 0; const l = L(), w = l.wx;
-  $('#bMark').innerHTML = l.job ? `${l.from} to ${l.to} <b>${rupees(l.job.pay)}</b>` : `Story flight ${l.n} <b>${l.from} to ${l.to}</b>`; $('#bTitle').textContent = l.name; $('#bTitle').className = l.name.length > 14 ? 'sm' : 'md'; $('#bLead').textContent = l.brief; $('#bBack').textContent = away()[1];
+  $('#bMark').innerHTML = l.job ? `${l.from} to ${l.to} <b>${rupees(l.job.pay)}</b>` : `Story flight ${l.n} <b>${l.from} to ${l.to}</b>`; $('#bTitle').textContent = l.name; $('#bTitle').className = l.name.length > 12 ? 'sm' : 'md'; $('#bLead').textContent = l.brief; $('#bBack').textContent = away()[1];
   const off = Math.abs(Math.sin((w.from - DEST.heading) * DEG)) > 0.7; $('#bWx').innerHTML = [['Wind', w.kt < 8 ? 'Light' : `${w.kt} kt${off ? ' sideways' : ''}`], ['Cloud', w.cover > 0.8 ? `Base ${w.base.toLocaleString('en-IN')} ft` : w.cover > 0.4 ? 'Broken' : 'Few'], ['You can see', w.vis > 20000 ? 'For miles' : `${(w.vis / 1000).toFixed(1)} km`], ['Runway', w.wet ? 'Wet' : l.job && DEST.small ? 'Short' : 'Dry'], ['Time', l.minutes]].map(([x, y]) => `<div><dt>${x}</dt><dd>${y}</dd></div>`).join('');
   $('#bTips').innerHTML = l.tips.map(t => `<li>${t}</li>`).join(''); show('brief'); snd.music(true, 0.2);
 }
@@ -172,7 +172,7 @@ function again() {
 /** 0 advice only, 1 she holds the speed, 2 she steadies the jet too. */
 const helping = () => (!opt.help || !dir.landing ? 0 : tryNo - 1);
 function landed() {
-  mode = 'end'; endT = 0; const td = a.touchdowns[0], fpm = Math.max(...a.touchdowns.map(t => t.fpm)), off = Math.abs(td.across), zone = td.along, home = td.runway === DEST.name, l = L();
+  mode = 'end'; endT = 0; const td = a.touchdowns[0], fpm = Math.max(...a.touchdowns.map(t => t.fpm)), off = Math.abs(td.across), zone = td.along, spot = toRunway(DEST, a.pos.x, a.pos.z), home = td.runway === DEST.name || small() && Math.abs(spot.across) < DEST.width / 2 && Math.abs(spot.along) < DEST.length / 2, l = L();
   const aim = DEST.tdz ?? 480, R = DEST.small ? 0.45 : 1; const sc = (v: number, best: number, worst: number) => clamp(1 - (v - best) / (worst - best), 0, 1), gate = dir.gatesSeen ? dir.gatesHit / dir.gatesSeen : 1;
   let score = sc(fpm, 210, 780) * 40 + sc(off, 3, 22) * 20 + sc(Math.abs(zone - aim), 260 * R, 1100 * R) * 18 + dir.comfort * 0.1 + gate * 12; if (a.touchdowns.length > 1) score -= 4; if (a.tailstrike) score -= 10; score -= Math.min(27, (dir.retries + tryNo - 1) * 9) + Math.min(24, apT * 0.25) + Math.min(8, dir.bad > 2 ? (dir.bad - 2) * 1.5 : 0); score = Math.round(clamp(score, 0, 100)); if (!home) score = 0;
   if (l.job) return paid(l.job, home, fpm, score);
@@ -191,11 +191,11 @@ function finish() {
 
 /** The pay slip: every line that earned or cost something, then your rank. */
 function paid(j: Job, home: boolean, fpm: number, score: number) {
-  const slip = settle(j, { fpm, tries: tryNo, comfort: dir.comfort, time: dir.t, par: S_END / 43 + 40, drop: dir.dropped, event: dir.ev < 2 || !dir.event ? 'none' : dir.evOk ? 'solved' : 'failed', score, checks: dir.retries }); if (!home) Object.assign(slip, { rows: [['Wrong runway', 0]], total: 0, stars: 0 });
+  const slip = settle(j, { fpm, tries: tryNo, comfort: dir.comfort, time: dir.t, par: S_END / 43 + 40, drop: dir.dropped, event: dir.ev < 2 || !dir.event ? 'none' : dir.evOk ? 'solved' : 'failed', score, checks: dir.retries }); const near = toRunway(DEST, a.pos.x, a.pos.z), field = !home && Math.hypot(near.along, near.across) < 2500; if (!home) { const n = field ? Math.round(j.pay * 0.004) * 100 : 0; Object.assign(slip, { rows: [[field ? 'Part pay' : 'Wrong runway', n]], total: n, stars: 0 }); }
   const was = rankOf(career.rep); career.money += slip.total; career.rep += slip.stars; career.flown++; career.at = j.to; career.seed++; career.best = Math.max(career.best, slip.total); if (j.event && dir.ev) career.seen.push(j.event); storeCareer(career); const now = rankOf(career.rep), up = RANKS[now + 1];
   $('#stars').innerHTML = [0, 1, 2].map(i => starSvg(i < slip.stars, i)).join(''); for (let i = 0; i < slip.stars; i++) setTimeout(() => { if (mode === 'end') snd.star(i); }, 3700 + i * 420);
-  $('#eMark').innerHTML = `${j.title} <b>${rupees(career.money)} in the bank</b>`; $('#eTitle').textContent = !home ? 'Wrong field' : now > was ? RANKS[now].name : rupees(slip.total);
-  $('#eLead').textContent = !home ? 'Everyone is safe, but nobody was waiting for you here.' : now > was ? 'A new rank. People ask for you by name now.' : `${fpm < 180 ? 'Perfect landing.' : fpm < 330 ? 'Smooth landing.' : fpm < 560 ? 'Safe landing.' : 'Hard landing.'}${up ? ` ${up.rep - career.rep} more star${up.rep - career.rep > 1 ? 's' : ''} to become ${up.name}.` : ''}`;
+  $('#eMark').innerHTML = `${j.title} <b>${rupees(career.money)} in the bank</b>`; $('#eTitle').textContent = field ? 'Short of it' : !home ? 'Wrong field' : now > was ? RANKS[now].name : rupees(slip.total);
+  $('#eLead').textContent = field ? 'Everyone is safe, but we stopped off the runway and need a tow.' : !home ? 'Everyone is safe, but nobody was waiting for you here.' : now > was ? 'A new rank. People ask for you by name now.' : `${fpm < 180 ? 'Perfect landing.' : fpm < 330 ? 'Smooth landing.' : fpm < 560 ? 'Safe landing.' : 'Hard landing.'}${up ? ` ${up.rep - career.rep} more star${up.rep - career.rep > 1 ? 's' : ''} to become ${up.name}.` : ''}`;
   $('#eStats').innerHTML = slip.rows.map(([l, n], i) => `<div class="${n < 0 ? 'bad' : i ? 'good' : ''}"><dt>${l}</dt><dd>${n < 0 ? '−' + rupees(-n) : i ? '+' + rupees(n) : rupees(n)}</dd></div>`).join('') + (now > was ? `<div><dt>Paid</dt><dd>${rupees(slip.total)}</dd></div>` : ''); acts([['jobs', 'Next job'], ['hangar', 'Hangar'], ['menu', 'Menu']]); finish();
 }
 

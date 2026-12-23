@@ -150,7 +150,7 @@ export class Director {
     if (!e || this.ev === 2) return;
     if (this.ev === 0) {
       if (a.onGround || a.agl < 60 || this.landing && e !== 'blocked') return;
-      if (e === 'birds' && s > Math.min(2700, S_END * 0.3)) { go(); a.power = 0.55; this.snd.bang(); this.feed('bad', 'Bird strike', 'The engine is hurt. Keep flying'); this.fo('Birds! We have half the power left. Nose down a little, keep her above seventy.'); }
+      if (e === 'birds' && s > Math.min(2700, S_END * 0.3)) { go(); a.power = 0.55; this.snd.bang(); this.feed('bad', 'Bird strike', 'The engine is hurt. Keep flying'); this.fo('Birds! We have half the power left. Lower the nose a little and keep the speed up.'); }
       if (e === 'sick' && s > S_END * 0.3) { go(); this.evT = d / 43 + 38; this.feed('bad', 'A passenger is ill', 'Land quickly, but gently'); this.fo('Someone is not well back there. The ambulance is waiting. Fast, but smooth.'); }
       if (e === 'fog' && s > S_END * 0.38) { go(); this.feed('bad', 'Fog is rolling in', 'Trust the ring'); this.fo('I cannot see a thing. Stay on the ring, it will take us to the runway.'); }
       if (e === 'blocked' && d < 1500 && this.landing) { go(); this.feed('bad', 'Tractor on the runway', 'Press J to go around'); this.fo('Tractor on the runway! Go around, go around!'); }

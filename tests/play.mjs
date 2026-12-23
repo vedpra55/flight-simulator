@@ -24,7 +24,7 @@ for (const lv of lvls.split(',').map(x => +x || x)) {
       else if (a.onGround) { T = -1; B = true; R = -across * .06 - wrap(a.psi - h) * 5; }
       else {
         P = eg * .5; R = eb * .12; if (id === 'rotate' || (id === 'gearup' && a.agl < 60)) P = a.theta / D < (prop ? 8 : 10) ? (prop ? .6 : 1) : 0; if (id === 'swing') { Y = -.8; P = a.theta / D < 8 ? .6 : 0; }
-        const want = a.failed[1] && !a.failed[0] && ap.dist > 6500 ? 158 : g.spd(ap.s), e = kts - want + (kts - k0) / dt * 5; T = e < -2 ? 1 : e > 2 ? -1 : 0; if (['rotate', 'swing', 'gearup'].includes(id) || prop && id === 'climb') T = 1; if (id === 'drop' && g.miss < 40) tap('Enter'); if (d.tractor && !S.idle) tap('j'); if (g.a.power < 1 && kts < 72) P = Math.min(P, 0);
+        const want = a.failed[1] && !a.failed[0] && ap.dist > 6500 ? 158 : g.spd(ap.s), e = kts - want + (kts - k0) / dt * 5; T = e < -2 ? 1 : e > 2 ? -1 : 0; if (['rotate', 'swing', 'gearup'].includes(id) || prop && id === 'climb') T = 1; if (id === 'drop' && g.miss < 40) tap('Enter'); if (d.tractor && !S.idle) tap('j'); if (g.a.power < 1 && kts < 60) P = Math.min(P, 0);
         if (d.shear > 0 && d.shear < 3) { T = 1; P = a.theta / D < 13 ? 1 : 0; R = -a.phi * 3; if (S.ignore) { T = 0; P = eg * .2; } }
         if (id.startsWith('flare')) { T = -1; P = a.gamma / D < -1.8 ? 1 : 0; if (Math.abs(a.wind.x) + Math.abs(a.wind.z) > 7 && a.agl < 3.5) { Y = -wrap(a.psi - h) * 9; R = -a.phi * 4; } }
         if (a.failed[0]) { T = 0; const wantB = kts > g.spd(ap.s) + (a.speedbrake ? 3 : 14) && a.agl > 40; if (wantB !== a.speedbrake && !S.nob) tap('b'); }
